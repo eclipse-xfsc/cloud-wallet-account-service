@@ -20,17 +20,17 @@ type Manager struct {
 	Interval time.Duration
 }
 
-func (m Manager) Ensure(ctx context.Context, account, purpose string, kind types.KeyType) error {
+func (m Manager) Ensure(ctx context.Context, tenant, account, purpose string, kind types.KeyType) error {
 	tx, err := m.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1)::bigint)", account); err != nil {
+	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1)::bigint)", tenant+"/"+account); err != nil {
 		return err
 	}
 	var tenantID sql.NullString
-	if err = tx.QueryRowContext(ctx, "SELECT tenant_id FROM wallet_account.accounts WHERE id=$1", account).Scan(&tenantID); errors.Is(err, sql.ErrNoRows) {
+	if err = tx.QueryRowContext(ctx, "SELECT tenant_id FROM wallet_account.accounts WHERE id=$1 AND tenant_id=$2", account, tenant).Scan(&tenantID); errors.Is(err, sql.ErrNoRows) {
 		return nil
 	} else if err != nil {
 		return err
@@ -40,7 +40,7 @@ func (m Manager) Ensure(ctx context.Context, account, purpose string, kind types
 	}
 	var generation int
 	var created time.Time
-	err = tx.QueryRowContext(ctx, "SELECT generation,created_at FROM wallet_account.account_keys WHERE account_id=$1 AND purpose=$2 ORDER BY generation DESC LIMIT 1", account, purpose).Scan(&generation, &created)
+	err = tx.QueryRowContext(ctx, "SELECT generation,created_at FROM wallet_account.account_keys WHERE account_id=$1 AND purpose=$2 AND tenant_id=$3 ORDER BY generation DESC LIMIT 1", account, purpose, tenant).Scan(&generation, &created)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -69,7 +69,7 @@ func (m Manager) Ensure(ctx context.Context, account, purpose string, kind types
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO wallet_account.account_keys(account_id,purpose,generation,namespace,key_name) VALUES($1,$2,$3,$4,$5)", account, purpose, generation, tenantID.String, name); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO wallet_account.account_keys(account_id,purpose,generation,namespace,key_name,tenant_id) VALUES($1,$2,$3,$4,$5,$4)", account, purpose, generation, tenantID.String, name); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -90,18 +90,18 @@ func (m Manager) Run(ctx context.Context) {
 	}
 }
 func (m Manager) scan(ctx context.Context) error {
-	rows, err := m.DB.QueryContext(ctx, "SELECT id FROM wallet_account.accounts ORDER BY id")
+	rows, err := m.DB.QueryContext(ctx, "SELECT id,tenant_id FROM wallet_account.accounts ORDER BY id")
 	if err != nil {
 		return err
 	}
-	var ids []string
+	var ids [][2]string
 	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
+		var id, tenant string
+		if err = rows.Scan(&id, &tenant); err != nil {
 			rows.Close()
 			return err
 		}
-		ids = append(ids, id)
+		ids = append(ids, [2]string{tenant, id})
 	}
 	err = rows.Err()
 	rows.Close()
@@ -114,7 +114,7 @@ func (m Manager) scan(ctx context.Context) error {
 			kind types.KeyType
 		}{{"holder-signing", types.Ecdsap256}, {"holder-encryption", types.Rsa2048}} {
 			c, cancel := context.WithTimeout(ctx, 30*time.Second)
-			err = m.Ensure(c, id, p.name, p.kind)
+			err = m.Ensure(c, id[0], id[1], p.name, p.kind)
 			cancel()
 			if err != nil {
 				log.Printf("key provisioning %s: %v", p.name, err)

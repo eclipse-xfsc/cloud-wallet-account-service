@@ -11,9 +11,9 @@ func TestInvalidEnvelope(t *testing.T) {
 		t.Fatal("missing event id accepted")
 	}
 }
-func TestOtherRealm(t *testing.T) {
+func TestMissingTenant(t *testing.T) {
 	raw := []byte(`{"specversion":"1.0","id":"e1","source":"urn:xfsc:keycloak","type":"org.eclipse.xfsc.identity.user.created","data":{"realmId":"other","userId":"u"}}`)
-	if err := Handle(context.Background(), store.Store{Realm: "local"}, Created, raw); err != nil {
-		t.Fatal(err)
+	if err := Handle(context.Background(), store.Store{}, Created, raw); err == nil {
+		t.Fatal("missing tenant accepted")
 	}
 }

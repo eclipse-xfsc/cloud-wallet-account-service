@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	a "github.com/eclipse-xfsc/cloud-wallet-account-service/gen/accounts"
 	transport "github.com/eclipse-xfsc/cloud-wallet-account-service/gen/http/accounts/server"
@@ -40,8 +39,7 @@ func main() {
 		log.Fatal(e)
 	}
 	defer db.Close()
-	s := store.Store{DB: db, Realm: required("KEYCLOAK_REALM_ID")}
-	secret := required("GATEWAY_SHARED_SECRET")
+	s := store.Store{DB: db}
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if e = s.Migrate(startup); e != nil {
@@ -77,7 +75,7 @@ func main() {
 			log.Fatal(err)
 		}
 		gs := grpc.NewServer()
-		authv3.RegisterAuthorizationServer(gs, &extauth.Server{DB: db, Secret: secret})
+		authv3.RegisterAuthorizationServer(gs, &extauth.Server{DB: db})
 		go func() { <-ctx.Done(); gs.Stop() }()
 		go func() {
 			if err := gs.Serve(listener); err != nil && ctx.Err() == nil {
@@ -90,11 +88,11 @@ func main() {
 	transport.Mount(mux, srv)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Gateway-Secret")), []byte(secret)) != 1 || r.Header.Get("X-Account-ID") == "" {
+		if r.Header.Get("X-Tenant-ID") == "" || r.Header.Get("X-Account-ID") == "" {
 			http.Error(w, "unauthorized", 401)
 			return
 		}
-		mux.ServeHTTP(w, r)
+		mux.ServeHTTP(w, r.WithContext(store.WithTenant(r.Context(), r.Header.Get("X-Tenant-ID"))))
 	})
 	h := &http.Server{Addr: ":8080", Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second}
 	go func() {

@@ -3,7 +3,6 @@ package extauth
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	"errors"
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -16,8 +15,7 @@ import (
 
 type Server struct {
 	auth.UnimplementedAuthorizationServer
-	DB     *sql.DB
-	Secret string
+	DB *sql.DB
 }
 
 func deny(code codes.Code, httpCode typ.StatusCode) *auth.CheckResponse {
@@ -27,7 +25,7 @@ func (s *Server) Check(ctx context.Context, req *auth.CheckRequest) (*auth.Check
 	h := req.GetAttributes().GetRequest().GetHttp()
 	headers := h.GetHeaders()
 	tenant, account := headers["x-tenant-id"], headers["x-account-id"]
-	if s.Secret == "" || subtle.ConstantTimeCompare([]byte(headers["x-gateway-secret"]), []byte(s.Secret)) != 1 || tenant == "" || account == "" {
+	if tenant == "" || account == "" {
 		return deny(codes.Unauthenticated, typ.StatusCode_Unauthorized), nil
 	}
 	var exists bool
@@ -42,7 +40,7 @@ func (s *Server) Check(ctx context.Context, req *auth.CheckRequest) (*auth.Check
 	path := strings.SplitN(h.GetPath(), "?", 2)[0]
 	if h.GetMethod() == "DELETE" && strings.HasPrefix(path, "/api/offers/accept/") {
 		var key string
-		err := s.DB.QueryRowContext(ctx, `SELECT k.key_name FROM wallet_account.account_keys k JOIN wallet_account.accounts a ON a.id=k.account_id WHERE a.id=$1 AND a.tenant_id=$2 AND k.namespace=$2 AND k.purpose='holder-signing' ORDER BY k.generation DESC LIMIT 1`, account, tenant).Scan(&key)
+		err := s.DB.QueryRowContext(ctx, `SELECT k.key_name FROM wallet_account.account_keys k JOIN wallet_account.accounts a ON a.id=k.account_id AND a.tenant_id=k.tenant_id WHERE a.id=$1 AND a.tenant_id=$2 AND k.namespace=$2 AND k.purpose='holder-signing' ORDER BY k.generation DESC LIMIT 1`, account, tenant).Scan(&key)
 		if errors.Is(err, sql.ErrNoRows) || err != nil || key == "" {
 			return deny(codes.Unavailable, typ.StatusCode_ServiceUnavailable), nil
 		}

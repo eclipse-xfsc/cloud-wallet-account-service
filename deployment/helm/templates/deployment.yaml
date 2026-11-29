@@ -32,13 +32,6 @@ spec:
             - name: EXT_AUTH_ADDR
               value: {{ printf ":%v" .Values.extAuth.port | quote }}
             {{- end }}
-            - name: KEYCLOAK_REALM_ID
-              value: {{ required "keycloakRealmId is required" .Values.keycloakRealmId | quote }}
-            - name: GATEWAY_SHARED_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "gatewaySecret.name is required" .Values.gatewaySecret.name | quote }}
-                  key: {{ .Values.gatewaySecret.key | quote }}
             - name: POSTGRES_DATABASE
               value: {{ .Release.Name | replace "-" "_" | quote }}
             {{- with .Values.extraEnv }}

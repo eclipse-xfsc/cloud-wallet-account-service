@@ -3,10 +3,6 @@ image:
   repository: cloud-wallet-account-service
   tag: latest
   pullPolicy: IfNotPresent
-keycloakRealmId: ""
-gatewaySecret:
-  name: ""
-  key: secret
 podAnnotations:
   inject.xfsc.io/enabled: "true"
   inject.xfsc.io/needs: "nats,postgres"

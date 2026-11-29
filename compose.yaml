@@ -19,8 +19,6 @@ services:
     environment:
       DATABASE_URL: postgres://postgres:localdev@postgres:5432/wallet?sslmode=disable
       NATS_URL: nats://nats:4222
-      KEYCLOAK_REALM_ID: demo-realm-id
-      GATEWAY_SHARED_SECRET: local-only-change-me
     depends_on:
       postgres:
         condition: service_healthy
