@@ -1,147 +1,55 @@
-# Account Service
+# XFSC Cloud Wallet Account Service
 
-The Account Service is a API gateway service designed to be an entry point for cloud PCM backend.
+Goa-based replacement for the legacy Gin gateway. Retrieval, verification, storage, backup, devices and plugin APIs are not implemented here.
 
-## API Documentation
-The API documentation is written in Swagger [Swagger Web UI](docs/swagger.json)
+## Build
 
-It can be accessed in local docker-compose environment [swagger_ui](http://localhost:8080/swagger/index.html).
+Go 1.24+, PostgreSQL 16 and NATS. Run `make build` or `make test`. Goa generates `gen/` and OpenAPI from `design/design.go`. Generated files and root go.sum are not included because dependency downloads were unavailable during preparation. `docker compose up --build` provides a local environment. The XFSC NATS message library is pinned to v1.5.4 without a local replacement. The history method is named historyEndpoint and its result type HistoryEntry to avoid Goa naming collisions. Regenerate gen/ before building. The upstream library API and build could not be verified offline.
 
-It is generated using [swagger generation tool](https://github.com/swaggo/gin-swagger)
+## API
 
-In case of changes in api definitions, it should be updated. Please run:
-```cmd
-go install github.com/swaggo/swag/cmd/swag@latest
-swag init --parseDependency
-```
-## Available Endpoints
+All requests require trusted `X-Account-ID` (Keycloak sub) and `X-Gateway-Secret`. Envoy must validate JWT issuer, audience, expiry and signature, strip both incoming headers and inject trusted values. Keep this service private; use TLS/mTLS and secret management in production. Deploy one instance/database per realm (replicas may share that database). `KEYCLOAK_REALM_ID` is the actual realm ID, not necessarily its name.
 
-- GET /v1/metrics/health
-- GET /swagger/*any
-- GET /v1/tenants/:tenantId/api/accounts/devices/list
-- GET /v1/tenants/:tenantId/api/accounts/devices/link
-- DELETE /v1/tenants/:tenantId/api/accounts/devices/:id
-- POST /v1/tenants/:tenantId/api/accounts/devices/block/:id
-- GET /v1/tenants/:tenantId/api/accounts/history/list
-- GET /v1/tenants/:tenantId/api/accounts/kms/keyTypes
-- GET /v1/tenants/:tenantId/api/accounts/kms/did/list
-- POST /v1/tenants/:tenantId/api/accounts/kms/did/create
-- DELETE /v1/tenants/:tenantId/api/accounts/kms/did/:kid
-- GET /v1/tenants/:tenantId/api/accounts/settings/ui
-- POST /v1/tenants/:tenantId/api/accounts/settings/ui
-- GET /v1/tenants/:tenantId/api/accounts/credentials/list
-- POST /v1/tenants/:tenantId/api/accounts/credentials/list
-- GET /v1/tenants/:tenantId/api/accounts/credentials/history
-- DELETE /v1/tenants/:tenantId/api/accounts/credentials/:id
-- GET /v1/tenants/:tenantId/api/accounts/credentials/:id/revoke
-- GET /v1/tenants/:tenantId/api/accounts/credentials/schemas
-- POST /v1/tenants/:tenantId/api/accounts/credentials/issue
-- PUT /v1/tenants/:tenantId/api/accounts/credentials/backup/:id/:bid
-- GET /v1/tenants/:tenantId/api/accounts/credentials/backup/:id/:bid
-- GET /v1/tenants/:tenantId/api/accounts/credentials/backup/link/:mode
-- GET /v1/tenants/:tenantId/api/accounts/credentials/backup/all
-- GET /v1/tenants/:tenantId/api/accounts/credentials/backup/latest
-- DELETE /v1/tenants/:tenantId/api/accounts/credentials/backup/invalid
-- DELETE /v1/tenants/:tenantId/api/accounts/credentials/backup/:bid
-- PUT /v1/tenants/:tenantId/api/accounts/credentials/offers/create
-- GET /v1/tenants/:tenantId/api/accounts/credentials/offers/list
-- POST /v1/tenants/:tenantId/api/accounts/credentials/offers/:id/accept
+| Method | Path | Response |
+|---|---|---|
+| GET | /api/account | id, firstName, lastName, email |
+| GET | /api/configuration/user | language, historyLimit |
+| PUT | /api/configuration/language | updated settings; body {"language":"en"} |
+| PUT | /api/configuration/user | updated settings; body {"language":"en","historyLimit":50} |
+| GET | /api/history | array of id, type, event, timestamp |
 
-## Dependency services
+Unknown account returns 404. Settings default to de/50; history is newest first and limited by settings. History writes are internal NATS events, not browser operations. History supports basic receipts only, not the optional credential/disclosure metadata from the wallet mock. No deep-link dispatcher is included in this scope.
 
-[docker-compose](./deployment/docker/docker-compose.yml)
+## Identity events
 
-Infrastructure
-- [Postgres](https://www.postgresql.org/)
-- [Nats](https://nats.io/)
-- [Vault](https://www.vaultproject.io/)
+The supplied Keycloak listener publishes structured CloudEvents on `tenant.management.identity.user.created` and `.deleted`, source `urn:xfsc:keycloak`, data `realmId`, `userId`, optional `email`. This service additionally accepts optional `firstName` and `lastName`; the supplied listener does not publish them, so they remain empty until the producer is extended. It only emits REGISTER and DELETE_ACCOUNT, not admin creation or profile updates. Existing users need a separate backfill. A duplicate event ID is ignored; deleted subjects are tombstoned to prevent stale create events from resurrecting them. Deletion cascades to settings/history. Core NATS is best effort: offline events are lost; production requires durable JetStream consumers and producer reliability or reconciliation. Restrict publish permissions to trusted producers. `accounts.record` accepts the XFSC HistoryRecord (`user_id`, `message`) in a structured CloudEvent; its type becomes the history type. History events must be routed to the appropriate realm or globally unique user IDs must be guaranteed. No automatic retries for failed writes.
 
-Microservices
-- [Storage service](https://gitlab.eclipse.org/eclipse/xfsc/organisational-credential-manager-w-stack/storage-service)
-- [Credential verification service](https://gitlab.eclipse.org/eclipse/xfsc/organisational-credential-manager-w-stack/credential-verification-service)
-- [Credential retrieval service](https://gitlab.eclipse.org/eclipse/xfsc/organisational-credential-manager-w-stack/credential-retrieval-service)
-- [Issuer service](https://gitlab.eclipse.org/eclipse/xfsc/organisational-credential-manager-w-stack/credential-issuance)
-- [Signer service](https://gitlab.eclipse.org/eclipse/xfsc/tsa/signer/-/tree/ocm-wstack?ref_type=heads)
+## Database
 
-## Running the Service
+Startup applies embedded versioned SQL transactionally with an advisory lock. New schema `wallet_account` avoids overwriting the old `accounts` schema. No legacy data import is performed. Down migration is destructive and intended only for controlled manual rollback; remove version 1 from `public.xfsc_account_migrations` in the same rollback transaction. Do not reuse a database across realms. The ID is the Keycloak subject, assumed equal to listener userId (no pairwise subject mapper).
 
-### In [Docker container](https://docs.docker.com/engine/install/) (recommended)
+## Verification status
 
-1. Setup
-.env file or config.yaml can be used to define environment variables.
+Source was formatted with gofmt. Dependency resolution, Goa generation, compilation and integration tests could not be run in the offline environment. Generated method/type names and transport signatures must be checked by running make build. Old Helm, plugin Docker build and CI workflows are deliberately not carried over because they target the removed architecture. Compose is a development example, not production deployment.
 
-2. Build and run service
+## Kubernetes operator deployment
 
-If necessary, copy to terminal corresponding command from [Makefile](makefile)
+The chart in `deployment/helm` uses the XFSC operator's independent workload injection and ResourceClaim flows. Configure provider names explicitly if multiple providers match. The claim ExternalSecrets must exist (or be generated by the selected provider) and resolve to the same credentials used by workload injection. The inspected operator requires `external-secrets.io/v1`, one remote key per claim ExternalSecret, and Secret keys `username` (or `user`) and `password`. The provider's externalSecret outputs must therefore use those keys as well, using a separate claim ExternalSecret if the injected Secret uses environment names as keys. Verify this against your provider configuration before deploying.
 
-```make docker-compose-run```
+| Environment | Source |
+|---|---|
+| POSTGRES_HOST, POSTGRES_PORT, POSTGRES_SSLMODE | PostgreSQL provider outputs |
+| POSTGRES_USERNAME, POSTGRES_PASSWORD | PostgreSQL credential injection |
+| POSTGRES_DATABASE | Helm release name with hyphens replaced by underscores |
+| NATS_URL | NATS provider output |
+| NATS_USERNAME, NATS_PASSWORD | NATS credential injection |
+| KEYCLOAK_REALM_ID | Helm values (actual realm ID) |
+| GATEWAY_SHARED_SECRET | Existing Kubernetes Secret |
 
-### Locally
+`DATABASE_URL` takes precedence over individual PostgreSQL variables for local Compose compatibility. PostgreSQL SSL defaults to `require`; explicitly configure `disable` only for trusted development environments. No environment prefix is applied. No environment replacements are used. Go reads the provider output names directly. The operator does not define fixed output names: configure ResourceProvider outputs.env, outputs.config[].env and outputs.externalSecrets[].data[].envName to match the table above. The username names follow the previous chart’s assumed provider output names; confirm them against the deployed ResourceProviders. Do not inject `POSTGRES_DATABASE` as well as setting it in Helm. NATS credentials are optional for local development; set both for authenticated deployments.
 
-1. Setup
-   Define environment variables in terminal
-```
-ACCOUNT_LISTENPORT=8080
-ACCOUNT_SERVERMODE=production
-ACCOUNT_NATS_WITHNATS=true
-ACCOUNT_NATS_TIMEOUTINSEC=10s
-ACCOUNT_NATS_URL=nats.nats.svc.cluster.local:4222
-ACCOUNT_NATS_QUEUEGROUP=account-service
-ACCOUNT_CLOUDEVENTS_TOPICS=didcomm-connector-invitation
-ACCOUNT_MESSAGING_PROTOCOL=nats
-ACCOUNT_MESSAGING_NATS_WITH_NATS=true
-ACCOUNT_MESSAGING_NATS_URL=nats.nats.svc.cluster.local:4222
-ACCOUNT_MESSAGING_NATS_TIMEOUTINSEC=10s
-ACCOUNT_PROTOCOL=nats
-ACCOUNT_DB_WITHDB=true
-ACCOUNT_DB_DBTYPE=postgres
-ACCOUNT_DB_HOST=testing-db-rw.postgres.svc.cluster.local
-ACCOUNT_DB_PORT=5432
-ACCOUNT_DB_USER=app
-ACCOUNT_DB_PASSWORD=change me
-ACCOUNT_DB_DBNAME=app
-ACCOUNT_KEYCLOAK_URL=http://keycloak.keycloak.svc.cluster.local
-ACCOUNT_KEYCLOAK_REALMNAME=react-keycloak
-ACCOUNT_KEYCLOAK_TOKENTTL=250ns
-ACCOUNT_KEYCLOAK_EXCLUDEENDPOINTS=/v1/tenants/:tenantId/api/accounts/credentials/backup/:id/:bid
-ACCOUNT_STORAGE_URL=http://storage-service.default.svc.cluster.local:8080/v1/tenants/tenant_space/storage
-ACCOUNT_STORAGE_WITHAUTH=false
-ACCOUNT_BACKUPLINKTTL=300s
-ACCOUNT_DIDCOMM_URL=http://didcomm-connector.default.svc.cluster.local:9090
-ACCOUNT_SIGNER_URL=http://signer.default.svc.cluster.local:8080
-ACCOUNT_CREDENTIALRETRIEVAL_URL=http://credential-retrieval-service.default.svc.cluster.local:8080/v1/tenants/tenant_space
-ACCOUNT_CREDENTIALRETRIEVAL_OFFERTOPIC=offering
-ACCOUNT_CREDENTIALVERIFIER_URL=http://credential-verification-service.default.svc.cluster.local:8080/v1/tenants/tenant_space/internal
-VAULT_ADRESS=http://vault.vault.svc.cluster.local:8200
-VAULT_TOKEN=mytoken
-```
+The NATS claim must use the same account as the event publishers, or an account with configured imports. Creating a separate NATS account does not automatically expose events. The inspected operator's NATS backend uses `nsc`; verify its user/password provisioning and server resolver deployment independently. The chart does not create credentials or grant cross-account access. TCP probes only check that the listener has started, not ongoing database/NATS readiness. Provisioning and injection are asynchronous; startup failures are retried by Kubernetes. The existing service still uses Core NATS; JetStream and external authorization are not implemented in this revision.
 
-2. Build plugin
+### PostgreSQL provisioning
 
-```cmd
-mkdir etc
-cd etc
-git clone https://gitlab.eclipse.org/eclipse/xfsc/libraries/crypto/engine/plugins/hashicorp-vault-provider.git .
-go mod download
-CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -mod=mod -buildmode=plugin -o /etc/plugins
-```
-3. Build and run service
-
-```cmd
-go mod download
-CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -o /microservice
-./microservice
-```
-
-## Deploying the service
-
-Deployment is managed using [Helm](https://helm.sh)
-
-Charts are defined in [./deployment/helm](deployment/helm)
-
-From root
-
-```cmd
-cd deployment
-helm install account-service ./helm -n <your namespace | default> --kubeconfig <path to kubeconfig of necessary cluster>
-```
+With `podAnnotations.inject.xfsc.io/enabled` set to the string `"true"`, the chart creates both a PostgreSQL ResourceClaim and an ExternalSecret named `<release>-postgres-credentials`. The latter reads `username` and `password` from `ocm-wstack/system/postgres` using the namespaced `openbao` SecretStore. The claim references this secret and provisions the release-derived database (hyphens replaced by underscores), with schema `public` and no extensions. The deployment sets `POSTGRES_DATABASE` to the same name. The existing Go code reads it directly. The service migration also creates its own `wallet_account` schema; the runtime database role must have permission to create that schema. NATS claim configuration is unchanged and still requires its own external secret. No environment replacements are used. Helm rendering and cluster provisioning have not been tested.

@@ -1,8 +1,0 @@
-.idea
-.netrc
-.env.credentials
-*.exe
-.DS_Store
-.vscode/
-test_account.http
-/jupyter/

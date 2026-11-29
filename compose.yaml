@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: localdev
+      POSTGRES_DB: wallet
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U postgres -d wallet']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes: [pgdata:/var/lib/postgresql/data]
+  nats:
+    image: nats:2.10
+  account:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile
+    environment:
+      DATABASE_URL: postgres://postgres:localdev@postgres:5432/wallet?sslmode=disable
+      NATS_URL: nats://nats:4222
+      KEYCLOAK_REALM_ID: demo-realm-id
+      GATEWAY_SHARED_SECRET: local-only-change-me
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started
+    ports: ['127.0.0.1:8080:8080']
+volumes:
+  pgdata:

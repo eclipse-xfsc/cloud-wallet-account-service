@@ -1,79 +1,73 @@
 package main
 
 import (
-	"github.com/cloudevents/sdk-go/v2/event"
-	"github.com/gin-gonic/gin"
-	serverPkg "gitlab.eclipse.org/eclipse/xfsc/libraries/microservice/core/pkg/server"
-	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/api"
-	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/common"
-	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/config"
-	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/env"
-	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/messaging"
-	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/middleware"
+	"context"
+	"crypto/subtle"
+	"database/sql"
+	a "github.com/eclipse-xfsc/cloud-wallet-account-service/gen/accounts"
+	transport "github.com/eclipse-xfsc/cloud-wallet-account-service/gen/http/accounts/server"
+	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/events"
+	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/store"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	goahttp "goa.design/goa/v3/http"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 )
 
-var logger = common.GetLogger()
-
-func init() {
-	config.Init()
-	env.Init()
+func required(k string) string {
+	v := os.Getenv(k)
+	if v == "" {
+		log.Fatalf("%s required", k)
+	}
+	return v
 }
-
-// @title			Account service API
-// @version		1.0
-// @description	API Gateway for the personal credential manager cloud services
-// @license.name	Apache 2.0
-// @license.url	http://www.apache.org/licenses/LICENSE-2.0.html
-// @host			localhost:8080
-
 func main() {
-	envir := env.GetEnv()
-	logger.Info("Starting account service", "mode", config.ServerConfiguration.ServerMode)
-	server := serverPkg.New(envir, config.ServerConfiguration.ServerMode)
-	// broker subscriptions are added here
-	registerBrokerHandlers(envir)
-	defer closeBrokers(envir)
-	// routes and middleware are added here
-	server.Add(func(group *gin.RouterGroup) {
-		baseGroup := group.Group(common.BasePath)
-		baseGroup.Use(middleware.CheckExistenceAndGetUserData())
-		baseGroup.Use(middleware.CreateCryptoKeysIfAccountIsNew())
-		api.DeviceRoutes(baseGroup, envir)
-		api.HistoryRoutes(baseGroup, envir)
-		api.KmsRoutes(baseGroup, envir)
-		api.SettingsRoutes(baseGroup, envir)
-		api.CredentialRoutes(baseGroup, envir)
-		api.PresentationsRoutes(baseGroup, envir)
-		api.ConfiguationsRoutes(baseGroup, envir)
-		api.PluginRoutes(baseGroup, envir)
-	})
-
-	err := server.Run(config.ServerConfiguration.ListenPort)
-	if err != nil {
-		panic(err)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	db, e := sql.Open("pgx", databaseURL())
+	if e != nil {
+		log.Fatal(e)
 	}
-}
-
-func registerBrokerHandlers(envir common.Env) {
-	envir.AddBrokerSubscription("didcomm-connector-invitation", func(e event.Event) {
-		logger.Info("received event", "topic", "didcomm-connector-invitation", "id", e.ID(), "type", e.Type())
-		messaging.HandleError(messaging.HandleDIDCommNotification, e, envir, func(err error) {
-			logger.Error(err, "failure during create key event handling")
-		})
-	})
-	envir.AddBrokerSubscription("accounts.record", func(e event.Event) {
-		logger.Info("received event", "topic", "accounts.record", "id", e.ID(), "type", e.Type())
-		messaging.HandleError(messaging.HandleHistoryRecord, e, envir, nil)
-		messaging.HandleError(messaging.HandlePresentationRequest, e, envir, nil)
-		messaging.HandleError(messaging.HandleCreateKey, e, envir, func(err error) {
-			logger.Error(err, "failure during create key event handling")
-		})
-	})
-
-}
-
-func closeBrokers(envir common.Env) {
-	for _, topic := range []string{"accounts.record", "didcomm-connector-invitation"} {
-		envir.GetBroker(topic).Close()
+	defer db.Close()
+	s := store.Store{DB: db, Realm: required("KEYCLOAK_REALM_ID")}
+	secret := required("GATEWAY_SHARED_SECRET")
+	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if e = s.Migrate(startup); e != nil {
+		log.Fatal(e)
 	}
+	n, e := natsConnection()
+	if e != nil {
+		log.Fatal(e)
+	}
+	defer n.Close()
+	if e = events.Subscribe(n, s); e != nil {
+		log.Fatal(e)
+	}
+	mux := goahttp.NewMuxer()
+	srv := transport.New(a.NewEndpoints(service{s}), mux, goahttp.RequestDecoder, goahttp.ResponseEncoder, nil, nil)
+	transport.Mount(mux, srv)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Gateway-Secret")), []byte(secret)) != 1 || r.Header.Get("X-Account-ID") == "" {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+	h := &http.Server{Addr: ":8080", Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second}
+	go func() {
+		<-ctx.Done()
+		c, done := context.WithTimeout(context.Background(), 10*time.Second)
+		defer done()
+		h.Shutdown(c)
+	}()
+	if e = h.ListenAndServe(); e != nil && e != http.ErrServerClosed {
+		log.Fatal(e)
+	}
+	n.Drain()
 }
