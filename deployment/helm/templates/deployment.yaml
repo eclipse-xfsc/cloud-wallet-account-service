@@ -23,7 +23,15 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            {{- if .Values.extAuth.enabled }}
+            - name: grpc-auth
+              containerPort: {{ .Values.extAuth.port }}
+            {{- end }}
           env:
+            {{- if .Values.extAuth.enabled }}
+            - name: EXT_AUTH_ADDR
+              value: {{ printf ":%v" .Values.extAuth.port | quote }}
+            {{- end }}
             - name: KEYCLOAK_REALM_ID
               value: {{ required "keycloakRealmId is required" .Values.keycloakRealmId | quote }}
             - name: GATEWAY_SHARED_SECRET

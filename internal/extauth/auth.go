@@ -1,0 +1,55 @@
+// Package extauth implements Envoy's v3 external authorization protocol.
+package extauth
+
+import (
+	"context"
+	"crypto/subtle"
+	"database/sql"
+	"errors"
+	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
+	auth "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
+	typ "github.com/envoyproxy/go-control-plane/envoy/type/v3"
+	status "google.golang.org/genproto/googleapis/rpc/status"
+	"google.golang.org/grpc/codes"
+	"strings"
+)
+
+type Server struct {
+	auth.UnimplementedAuthorizationServer
+	DB     *sql.DB
+	Secret string
+}
+
+func deny(code codes.Code, httpCode typ.StatusCode) *auth.CheckResponse {
+	return &auth.CheckResponse{Status: &status.Status{Code: int32(code)}, HttpResponse: &auth.CheckResponse_DeniedResponse{DeniedResponse: &auth.DeniedHttpResponse{Status: &typ.HttpStatus{Code: httpCode}}}}
+}
+func (s *Server) Check(ctx context.Context, req *auth.CheckRequest) (*auth.CheckResponse, error) {
+	h := req.GetAttributes().GetRequest().GetHttp()
+	headers := h.GetHeaders()
+	tenant, account := headers["x-tenant-id"], headers["x-account-id"]
+	if s.Secret == "" || subtle.ConstantTimeCompare([]byte(headers["x-gateway-secret"]), []byte(s.Secret)) != 1 || tenant == "" || account == "" {
+		return deny(codes.Unauthenticated, typ.StatusCode_Unauthorized), nil
+	}
+	var exists bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM wallet_account.accounts WHERE id=$1 AND tenant_id=$2)`, account, tenant).Scan(&exists); err != nil {
+		return deny(codes.Unavailable, typ.StatusCode_ServiceUnavailable), nil
+	}
+	if !exists {
+		return deny(codes.PermissionDenied, typ.StatusCode_Forbidden), nil
+	}
+	ok := &auth.OkHttpResponse{HeadersToRemove: []string{"x-holder-key", "x-holder-namespace", "x-holder-group", "x-sign-key", "x-sign-namespace", "x-sign-group"}}
+	// Only issuance needs the current key. Presentation must resolve its original binding separately.
+	path := strings.SplitN(h.GetPath(), "?", 2)[0]
+	if h.GetMethod() == "DELETE" && strings.HasPrefix(path, "/api/offers/accept/") {
+		var key string
+		err := s.DB.QueryRowContext(ctx, `SELECT k.key_name FROM wallet_account.account_keys k JOIN wallet_account.accounts a ON a.id=k.account_id WHERE a.id=$1 AND a.tenant_id=$2 AND k.namespace=$2 AND k.purpose='holder-signing' ORDER BY k.generation DESC LIMIT 1`, account, tenant).Scan(&key)
+		if errors.Is(err, sql.ErrNoRows) || err != nil || key == "" {
+			return deny(codes.Unavailable, typ.StatusCode_ServiceUnavailable), nil
+		}
+		ok.HeadersToRemove = []string{"x-sign-key", "x-sign-namespace", "x-sign-group"}
+		for _, v := range [][2]string{{"x-holder-key", key}, {"x-holder-namespace", tenant}, {"x-holder-group", account}} {
+			ok.Headers = append(ok.Headers, &core.HeaderValueOption{Header: &core.HeaderValue{Key: v[0], Value: v[1]}, AppendAction: core.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD})
+		}
+	}
+	return &auth.CheckResponse{Status: &status.Status{Code: int32(codes.OK)}, HttpResponse: &auth.CheckResponse_OkResponse{OkResponse: ok}}, nil
+}

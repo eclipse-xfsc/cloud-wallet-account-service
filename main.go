@@ -7,14 +7,17 @@ import (
 	a "github.com/eclipse-xfsc/cloud-wallet-account-service/gen/accounts"
 	transport "github.com/eclipse-xfsc/cloud-wallet-account-service/gen/http/accounts/server"
 	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/events"
+	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/extauth"
 	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/keys"
 	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/store"
 	pb "github.com/eclipse-xfsc/crypto-provider-core/v2/types/proto"
+	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	goahttp "goa.design/goa/v3/http"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -67,6 +70,20 @@ func main() {
 		defer conn.Close()
 		manager := keys.Manager{DB: db, Client: pb.NewCryptoProviderServiceClient(conn), Engine: required("CRYPTO_ENGINE"), Interval: interval}
 		go manager.Run(ctx)
+	}
+	if addr := os.Getenv("EXT_AUTH_ADDR"); addr != "" {
+		listener, err := net.Listen("tcp", addr)
+		if err != nil {
+			log.Fatal(err)
+		}
+		gs := grpc.NewServer()
+		authv3.RegisterAuthorizationServer(gs, &extauth.Server{DB: db, Secret: secret})
+		go func() { <-ctx.Done(); gs.Stop() }()
+		go func() {
+			if err := gs.Serve(listener); err != nil && ctx.Err() == nil {
+				log.Fatal(err)
+			}
+		}()
 	}
 	mux := goahttp.NewMuxer()
 	srv := transport.New(a.NewEndpoints(service{s}), mux, goahttp.RequestDecoder, goahttp.ResponseEncoder, nil, nil)

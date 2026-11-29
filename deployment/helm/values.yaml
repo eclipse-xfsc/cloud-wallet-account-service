@@ -18,3 +18,7 @@ claims:
     account: ""
 # Additional env entries for standalone deployments; do not duplicate injected names.
 extraEnv: []
+
+extAuth:
+  enabled: true
+  port: 9000
