@@ -7,9 +7,13 @@ import (
 	a "github.com/eclipse-xfsc/cloud-wallet-account-service/gen/accounts"
 	transport "github.com/eclipse-xfsc/cloud-wallet-account-service/gen/http/accounts/server"
 	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/events"
+	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/keys"
 	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/store"
+	pb "github.com/eclipse-xfsc/crypto-provider-core/v2/types/proto"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	goahttp "goa.design/goa/v3/http"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"log"
 	"net/http"
 	"os"
@@ -47,6 +51,22 @@ func main() {
 	defer n.Close()
 	if e = events.Subscribe(n, s); e != nil {
 		log.Fatal(e)
+	}
+	if addr := os.Getenv("CRYPTO_GRPC_ADDR"); addr != "" {
+		interval := 720 * time.Hour
+		if raw := os.Getenv("KEY_ROTATION_INTERVAL"); raw != "" {
+			interval, e = time.ParseDuration(raw)
+			if e != nil || interval <= 0 {
+				log.Fatal("invalid KEY_ROTATION_INTERVAL")
+			}
+		}
+		conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer conn.Close()
+		manager := keys.Manager{DB: db, Client: pb.NewCryptoProviderServiceClient(conn), Engine: required("CRYPTO_ENGINE"), Interval: interval}
+		go manager.Run(ctx)
 	}
 	mux := goahttp.NewMuxer()
 	srv := transport.New(a.NewEndpoints(service{s}), mux, goahttp.RequestDecoder, goahttp.ResponseEncoder, nil, nil)

@@ -11,6 +11,12 @@ import (
 //go:embed migrations/001.up.sql
 var migration string
 
+//go:embed migrations/002.up.sql
+var keyMigration string
+
+//go:embed migrations/003.up.sql
+var tenantMigration string
+
 type Store struct {
 	DB    *sql.DB
 	Realm string
@@ -40,10 +46,32 @@ func (s Store) Migrate(ctx context.Context) error {
 			return e
 		}
 	}
+	if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM public.xfsc_account_migrations WHERE version=2)").Scan(&exists); e != nil {
+		return e
+	}
+	if !exists {
+		if _, e = tx.ExecContext(ctx, keyMigration); e != nil {
+			return e
+		}
+		if _, e = tx.ExecContext(ctx, "INSERT INTO public.xfsc_account_migrations VALUES(2)"); e != nil {
+			return e
+		}
+	}
+	if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM public.xfsc_account_migrations WHERE version=3)").Scan(&exists); e != nil {
+		return e
+	}
+	if !exists {
+		if _, e = tx.ExecContext(ctx, tenantMigration); e != nil {
+			return e
+		}
+		if _, e = tx.ExecContext(ctx, "INSERT INTO public.xfsc_account_migrations VALUES(3)"); e != nil {
+			return e
+		}
+	}
 	return tx.Commit()
 }
-func (s Store) Identity(ctx context.Context, eventID, id, realm string, first, last, email *string, deleted bool) error {
-	if realm != s.Realm || id == "" || eventID == "" {
+func (s Store) Identity(ctx context.Context, eventID, id, realm, tenantID string, first, last, email *string, deleted bool) error {
+	if realm != s.Realm || id == "" || eventID == "" || tenantID == "" {
 		return errors.New("invalid identity event")
 	}
 	tx, e := s.DB.BeginTx(ctx, nil)
@@ -54,6 +82,15 @@ func (s Store) Identity(ctx context.Context, eventID, id, realm string, first, l
 	if _, e = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1)::bigint)", id); e != nil {
 		return e
 	}
+	var existingTenant sql.NullString
+	e = tx.QueryRowContext(ctx, "SELECT tenant_id FROM wallet_account.accounts WHERE id=$1", id).Scan(&existingTenant)
+	if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		return e
+	}
+	if existingTenant.Valid && existingTenant.String != tenantID {
+		return errors.New("account tenant mismatch")
+	}
+
 	r, e := tx.ExecContext(ctx, "INSERT INTO wallet_account.identity_events VALUES($1) ON CONFLICT DO NOTHING", eventID)
 	if e != nil {
 		return e
@@ -71,7 +108,7 @@ func (s Store) Identity(ctx context.Context, eventID, id, realm string, first, l
 			_, e = tx.ExecContext(ctx, "DELETE FROM wallet_account.accounts WHERE id=$1", id)
 		}
 	} else {
-		_, e = tx.ExecContext(ctx, `INSERT INTO wallet_account.accounts(id,realm_id,first_name,last_name,email) SELECT $1,$2,COALESCE($3,''),COALESCE($4,''),COALESCE($5,'') WHERE NOT EXISTS(SELECT 1 FROM wallet_account.deleted_accounts WHERE id=$1) ON CONFLICT(id) DO UPDATE SET first_name=COALESCE($3,accounts.first_name),last_name=COALESCE($4,accounts.last_name),email=COALESCE($5,accounts.email)`, id, realm, first, last, email)
+		_, e = tx.ExecContext(ctx, `INSERT INTO wallet_account.accounts(id,realm_id,tenant_id,first_name,last_name,email) SELECT $1,$2,$6,COALESCE($3,''),COALESCE($4,''),COALESCE($5,'') WHERE NOT EXISTS(SELECT 1 FROM wallet_account.deleted_accounts WHERE id=$1) ON CONFLICT(id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id,first_name=COALESCE($3,accounts.first_name),last_name=COALESCE($4,accounts.last_name),email=COALESCE($5,accounts.email)`, id, realm, first, last, email, tenantID)
 		if e == nil {
 			_, e = tx.ExecContext(ctx, "INSERT INTO wallet_account.settings(account_id) SELECT id FROM wallet_account.accounts WHERE id=$1 ON CONFLICT DO NOTHING", id)
 		}

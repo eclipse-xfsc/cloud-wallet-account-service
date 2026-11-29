@@ -22,11 +22,12 @@ type Envelope struct {
 	Data        json.RawMessage `json:"data"`
 }
 type Identity struct {
-	Realm string  `json:"realmId"`
-	ID    string  `json:"userId"`
-	First *string `json:"firstName"`
-	Last  *string `json:"lastName"`
-	Email *string `json:"email"`
+	TenantID string  `json:"tenantId"`
+	Realm    string  `json:"realmId"`
+	ID       string  `json:"userId"`
+	First    *string `json:"firstName"`
+	Last     *string `json:"lastName"`
+	Email    *string `json:"email"`
 }
 
 func Handle(ctx context.Context, s store.Store, subject string, raw []byte) error {
@@ -53,7 +54,7 @@ func Handle(ctx context.Context, s store.Store, subject string, raw []byte) erro
 		if e.Source != "urn:xfsc:keycloak" || e.Type != expected {
 			return fmt.Errorf("unexpected identity event")
 		}
-		return s.Identity(ctx, e.ID, d.ID, d.Realm, d.First, d.Last, d.Email, subject == Deleted)
+		return s.Identity(ctx, e.ID, d.ID, d.Realm, d.TenantID, d.First, d.Last, d.Email, subject == Deleted)
 	case "accounts.record":
 		var d messaging.HistoryRecord
 		if err := json.Unmarshal(e.Data, &d); err != nil {

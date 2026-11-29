@@ -3,10 +3,12 @@ module github.com/eclipse-xfsc/cloud-wallet-account-service
 go 1.24.0
 
 require (
+	github.com/eclipse-xfsc/crypto-provider-core/v2 v2.1.0
 	github.com/eclipse-xfsc/nats-message-library v1.5.4
 	github.com/jackc/pgx/v5 v5.7.2
 	github.com/nats-io/nats.go v1.39.1
 	goa.design/goa/v3 v3.20.0
+	google.golang.org/grpc v1.77.0
 )
 
 require (
@@ -14,7 +16,6 @@ require (
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.0 // indirect
 	github.com/dimfeld/httppath v0.0.0-20170720192232-ee938bf73598 // indirect
-	github.com/eclipse-xfsc/crypto-provider-core/v2 v2.1.0 // indirect
 	github.com/eclipse-xfsc/did-core/v2 v2.1.0 // indirect
 	github.com/eclipse-xfsc/oid4-vci-vp-library v1.8.1 // indirect
 	github.com/eclipse-xfsc/ssi-jwt/v2 v2.2.0 // indirect
@@ -59,7 +60,6 @@ require (
 	golang.org/x/text v0.31.0 // indirect
 	golang.org/x/tools v0.39.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20251124214823-79d6a2a48846 // indirect
-	google.golang.org/grpc v1.77.0 // indirect
 	google.golang.org/protobuf v1.36.10 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
