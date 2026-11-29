@@ -24,7 +24,7 @@ func deny(code codes.Code, httpCode typ.StatusCode) *auth.CheckResponse {
 func (s *Server) Check(ctx context.Context, req *auth.CheckRequest) (*auth.CheckResponse, error) {
 	h := req.GetAttributes().GetRequest().GetHttp()
 	headers := h.GetHeaders()
-	tenant, account := headers["x-tenant-id"], headers["x-account-id"]
+	tenant, account := req.GetAttributes().GetContextExtensions()["tenant_id"], headers["x-account-id"]
 	if tenant == "" || account == "" {
 		return deny(codes.Unauthenticated, typ.StatusCode_Unauthorized), nil
 	}

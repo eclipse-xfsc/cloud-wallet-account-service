@@ -62,3 +62,5 @@ The trusted identity CloudEvent must now include `data.tenantId` in addition to 
 
 ### Envoy external authorization (v3 gRPC)
 Set EXT_AUTH_ADDR=:9000 (Helm extAuth.enabled/port). The internal gateway must overwrite x-tenant-id and x-account-id after JWT validation. Restrict access to the gRPC port using network policy or equivalent. Use fail-closed ext_authz and run before path rewrite. The current signing key is returned only for DELETE /api/offers/accept/{id}; this also covers deny requests on that route, which currently require a provisioned key. Other routes remove client-supplied key headers. Presentation binding resolution is not implemented here. Account identity is now (tenant_id,id); realmId is event metadata, not a deployment setting. Run go mod tidy and go test ./... with a compatible Go toolchain before deployment.
+
+External authorization: tenant_id must be provided in trusted Envoy contextExtensions, not in client headers. Upstream REST requests still require X-Tenant-ID.
