@@ -27,7 +27,7 @@ spec:
             - name: grpc-auth
               containerPort: {{ .Values.extAuth.port }}
             {{- end }}
-         env:
+          env:
             {{- $podAnnotations := default dict .Values.podAnnotations }}
             {{- $injectionEnabled := eq (default "false" (index $podAnnotations "inject.xfsc.io/enabled")) "true" }}
 
