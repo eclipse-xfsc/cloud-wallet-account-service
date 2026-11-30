@@ -40,6 +40,15 @@ spec:
 
             - name: NATS_REQUEST_TIMEOUT
               value: {{ .Values.config.messaging.requestTimeout | quote }}
+
+            - name: POSTGRES_USER
+              value: {{ .Values.config.postgres.user | quote }}
+
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.config.postgres.password.name }}
+                  key: {{ .Values.config.postgres.password.key }}
             {{- end }}
             {{- if .Values.extAuth.enabled }}
             - name: EXT_AUTH_ADDR
@@ -49,6 +58,20 @@ spec:
               value: {{ .Release.Name | replace "-" "_" | quote }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- if $injectionEnabled }}
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-postgres-credentials
+                  key: "username"
+
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-postgres-credentials
+                  key: "password"
+
             {{- end }}
           startupProbe:
             tcpSocket:
