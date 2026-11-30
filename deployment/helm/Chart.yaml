@@ -1,4 +1,4 @@
 apiVersion: v2
-name: cloud-wallet-account-service
+name: account-service
 version: 0.1.0
 type: application

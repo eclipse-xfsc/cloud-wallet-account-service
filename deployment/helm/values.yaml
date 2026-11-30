@@ -1,8 +1,8 @@
 replicaCount: 1
 image:
-  repository: cloud-wallet-account-service
+  repository: node-654e3bca7fbeeed18f81d7c7.ps-xaas.io/pcm-cloud/account-service
   tag: latest
-  pullPolicy: IfNotPresent
+  pullPolicy: Always
 podAnnotations:
   inject.xfsc.io/enabled: "true"
   inject.xfsc.io/needs: "nats,postgres"
