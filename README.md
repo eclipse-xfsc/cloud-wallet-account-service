@@ -39,7 +39,7 @@ The chart in `deployment/helm` uses the XFSC operator's independent workload inj
 | Environment | Source |
 |---|---|
 | POSTGRES_HOST, POSTGRES_PORT, POSTGRES_SSLMODE | PostgreSQL provider outputs |
-| POSTGRES_USERNAME, POSTGRES_PASSWORD | PostgreSQL credential injection |
+| POSTGRES_USER, POSTGRES_PASSWORD | PostgreSQL credential injection |
 | POSTGRES_DATABASE | Helm release name with hyphens replaced by underscores |
 | NATS_URL | NATS provider output |
 | NATS_USERNAME, NATS_PASSWORD | NATS credential injection |

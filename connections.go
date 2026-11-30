@@ -1,10 +1,11 @@
 package main
 
 import (
-	"github.com/nats-io/nats.go"
 	"net"
 	"net/url"
 	"os"
+
+	"github.com/nats-io/nats.go"
 )
 
 func envDefault(key, fallback string) string {
@@ -17,7 +18,7 @@ func databaseURL() string {
 	if v := os.Getenv("DATABASE_URL"); v != "" {
 		return v
 	}
-	u := url.URL{Scheme: "postgres", Host: net.JoinHostPort(required("POSTGRES_HOST"), envDefault("POSTGRES_PORT", "5432")), Path: "/" + required("POSTGRES_DATABASE"), User: url.UserPassword(required("POSTGRES_USERNAME"), required("POSTGRES_PASSWORD"))}
+	u := url.URL{Scheme: "postgres", Host: net.JoinHostPort(required("POSTGRES_HOST"), envDefault("POSTGRES_PORT", "5432")), Path: "/" + required("POSTGRES_DATABASE"), User: url.UserPassword(required("POSTGRES_USER"), required("POSTGRES_PASSWORD"))}
 	q := u.Query()
 	q.Set("sslmode", envDefault("POSTGRES_SSLMODE", "require"))
 	u.RawQuery = q.Encode()
