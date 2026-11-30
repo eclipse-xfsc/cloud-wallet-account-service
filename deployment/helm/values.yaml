@@ -6,12 +6,12 @@ image:
 podAnnotations:
   inject.xfsc.io/enabled: "true"
   inject.xfsc.io/needs: "nats,postgres"
-claims:
-  nats:
-    enabled: true
-    provider: ""
-    externalSecretName: ""
-    account: ""
+
+config:
+  messaging:
+    url: nats://nats:4222
+    queueGroup: wallet-account
+    requestTimeout: 10s
 # Additional env entries for standalone deployments; do not duplicate injected names.
 extraEnv: []
 

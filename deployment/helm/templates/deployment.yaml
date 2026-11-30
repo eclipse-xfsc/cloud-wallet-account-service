@@ -27,7 +27,20 @@ spec:
             - name: grpc-auth
               containerPort: {{ .Values.extAuth.port }}
             {{- end }}
-          env:
+         env:
+            {{- $podAnnotations := default dict .Values.podAnnotations }}
+            {{- $injectionEnabled := eq (default "false" (index $podAnnotations "inject.xfsc.io/enabled")) "true" }}
+
+            {{- if not $injectionEnabled }}
+            - name: NATS_URL
+              value: {{ required "config.messaging.url is required without injection" .Values.config.messaging.url | quote }}
+
+            - name: NATS_QUEUEGROUP
+              value: {{ .Values.config.messaging.queueGroup | quote }}
+
+            - name: NATS_REQUEST_TIMEOUT
+              value: {{ .Values.config.messaging.requestTimeout | quote }}
+            {{- end }}
             {{- if .Values.extAuth.enabled }}
             - name: EXT_AUTH_ADDR
               value: {{ printf ":%v" .Values.extAuth.port | quote }}
