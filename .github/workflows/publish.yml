@@ -14,7 +14,7 @@ jobs:
       harbor_config: "deployment/harbor.config"
       build_args: pluginRepoUrl=https://gitlab.eclipse.org/eclipse/xfsc/libraries/crypto/engine/plugins/hashicorp-vault-provider.git,pluginVersion=v1.2.3
       repo_name: account-service
-      platform: linux/amd64
+      platforms: linux/amd64
   helm:
     uses: eclipse-xfsc/dev-ops/.github/workflows/helm.yml@main
     secrets: inherit
