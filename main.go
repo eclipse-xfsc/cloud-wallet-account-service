@@ -45,14 +45,15 @@ func main() {
 	if e = s.Migrate(startup); e != nil {
 		log.Fatal(e)
 	}
-	n, e := natsConnection()
+	config, e := messagingConfig()
 	if e != nil {
 		log.Fatal(e)
 	}
-	defer n.Close()
-	if e = events.Subscribe(n, s); e != nil {
+	closeEvents, e := events.Subscribe(ctx, config, s)
+	if e != nil {
 		log.Fatal(e)
 	}
+	defer closeEvents()
 	if addr := os.Getenv("CRYPTO_GRPC_ADDR"); addr != "" {
 		interval := 720 * time.Hour
 		if raw := os.Getenv("KEY_ROTATION_INTERVAL"); raw != "" {
@@ -104,5 +105,4 @@ func main() {
 	if e = h.ListenAndServe(); e != nil && e != http.ErrServerClosed {
 		log.Fatal(e)
 	}
-	n.Drain()
 }

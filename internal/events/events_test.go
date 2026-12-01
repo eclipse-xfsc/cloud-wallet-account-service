@@ -2,18 +2,27 @@ package events
 
 import (
 	"context"
+	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/store"
+	messaging "github.com/eclipse-xfsc/nats-message-library"
 	"testing"
 )
 
 func TestInvalidEnvelope(t *testing.T) {
-	if Handle(context.Background(), store.Store{}, Created, []byte(`{"specversion":"1.0"}`)) == nil {
-		t.Fatal("missing event id accepted")
+	e := cloudevents.NewEvent()
+	if Handle(context.Background(), store.Store{}, messaging.TenantIdentityUserCreated, e) == nil {
+		t.Fatal("invalid event accepted")
 	}
 }
-func TestMissingTenant(t *testing.T) {
-	raw := []byte(`{"specversion":"1.0","id":"e1","source":"urn:xfsc:keycloak","type":"org.eclipse.xfsc.identity.user.created","data":{"realmId":"other","userId":"u"}}`)
-	if err := Handle(context.Background(), store.Store{}, Created, raw); err == nil {
-		t.Fatal("missing tenant accepted")
+func TestMissingRealm(t *testing.T) {
+	e := cloudevents.NewEvent()
+	e.SetID("e1")
+	e.SetSource("urn:xfsc:keycloak")
+	e.SetType(messaging.TenantIdentityUserCreatedEventType)
+	if err := e.SetData(cloudevents.ApplicationJSON, messaging.TenantIdentityUserEvent{UserID: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	if Handle(context.Background(), store.Store{}, messaging.TenantIdentityUserCreated, e) == nil {
+		t.Fatal("missing realm accepted")
 	}
 }

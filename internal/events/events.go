@@ -2,84 +2,106 @@ package events
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"log"
+	"sync"
+	"time"
+
+	"github.com/cloudevents/sdk-go/v2/event"
+	provider "github.com/eclipse-xfsc/cloud-event-provider"
 	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/store"
 	messaging "github.com/eclipse-xfsc/nats-message-library"
-	"github.com/nats-io/nats.go"
-	"log"
-	"time"
 )
 
-const Created = "tenant.management.identity.user.created"
-const Deleted = "tenant.management.identity.user.deleted"
-
-type Envelope struct {
-	ID          string          `json:"id"`
-	Source      string          `json:"source"`
-	Type        string          `json:"type"`
-	SpecVersion string          `json:"specversion"`
-	Data        json.RawMessage `json:"data"`
-}
-type Identity struct {
-	TenantID string  `json:"tenantId"`
-	Realm    string  `json:"realmId"`
-	ID       string  `json:"userId"`
-	First    *string `json:"firstName"`
-	Last     *string `json:"lastName"`
-	Email    *string `json:"email"`
+func optional(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
-func Handle(ctx context.Context, s store.Store, subject string, raw []byte) error {
-	var e Envelope
-	if err := json.Unmarshal(raw, &e); err != nil {
+func Handle(ctx context.Context, s store.Store, subject string, e event.Event) error {
+	if err := e.Validate(); err != nil {
 		return err
 	}
-	if e.SpecVersion != "1.0" || e.ID == "" {
-		return fmt.Errorf("invalid CloudEvent")
+	if e.SpecVersion() != "1.0" {
+		return fmt.Errorf("unsupported CloudEvent version")
 	}
 	switch subject {
-	case Created, Deleted:
-		var d Identity
-		if err := json.Unmarshal(e.Data, &d); err != nil {
-			return err
+	case messaging.TenantIdentityUserCreated, messaging.TenantIdentityUserDeleted:
+		deleted := subject == messaging.TenantIdentityUserDeleted
+		expected := messaging.TenantIdentityUserCreatedEventType
+		if deleted {
+			expected = messaging.TenantIdentityUserDeletedEventType
 		}
-		expected := "org.eclipse.xfsc.identity.user.created"
-		if subject == Deleted {
-			expected = "org.eclipse.xfsc.identity.user.deleted"
-		}
-		if e.Source != "urn:xfsc:keycloak" || e.Type != expected {
+		if e.Source() != "urn:xfsc:keycloak" || e.Type() != expected {
 			return fmt.Errorf("unexpected identity event")
 		}
-		return s.Identity(ctx, e.ID, d.ID, d.Realm, d.TenantID, d.First, d.Last, d.Email, subject == Deleted)
-	case "accounts.record":
-		var d struct {
-			messaging.HistoryRecord
-			TenantID string `json:"tenantId"`
-		}
-		if err := json.Unmarshal(e.Data, &d); err != nil {
+		var d messaging.TenantIdentityUserEvent
+		if err := e.DataAs(&d); err != nil {
 			return err
 		}
-		if d.TenantID == "" || d.UserId == "" || e.Type == "" {
-			return fmt.Errorf("invalid history event")
+		if err := d.Validate(); err != nil {
+			return err
 		}
-		_, err := s.DB.ExecContext(ctx, "INSERT INTO wallet_account.history(id,account_id,event_type,message,tenant_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING", e.ID, d.UserId, e.Type, d.Message, d.TenantID)
-		return err
+		if e.Subject() != "" && e.Subject() != d.UserID {
+			return fmt.Errorf("subject does not match userId")
+		}
+		return s.Identity(ctx, e.ID(), d.UserID, d.RealmID, optional(d.FirstName), optional(d.LastName), optional(d.Email), deleted)
+	case messaging.TopicRetrevialPublication:
+		if e.Type() != messaging.EventTypeRetrievalReceivedNotification {
+			return nil
+		}
+		var d messaging.RetrievalNotification
+		if err := e.DataAs(&d); err != nil {
+			return err
+		}
+		if d.TenantId == "" || d.GroupId == "" || d.RequestId == "" {
+			return fmt.Errorf("invalid retrieval notification")
+		}
+		return s.RecordHistory(ctx, e.Source(), e.ID(), d.TenantId, d.GroupId, e.Type(), "Credential offer received")
+
 	}
-	return fmt.Errorf("unknown subject")
+	return fmt.Errorf("unknown subject %q", subject)
 }
-func Subscribe(n *nats.Conn, s store.Store) error {
-	for _, subject := range []string{Created, Deleted, "accounts.record"} {
-		_, err := n.QueueSubscribe(subject, "wallet-account", func(m *nats.Msg) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := Handle(ctx, s, m.Subject, m.Data); err != nil {
-				log.Printf("event handling failed: %v", err)
+
+func Subscribe(ctx context.Context, config provider.Config, s store.Store) (func(), error) {
+	ctx, cancel := context.WithCancel(ctx)
+	var clients []*provider.CloudEventProviderClient
+	var wg sync.WaitGroup
+	closeAll := func() {
+		cancel()
+		wg.Wait()
+		for _, client := range clients {
+			if err := client.Close(); err != nil {
+				log.Printf("event provider close: %v", err)
 			}
-		})
-		if err != nil {
-			return err
 		}
 	}
-	return n.FlushTimeout(5 * time.Second)
+	for _, subject := range []string{messaging.TenantIdentityUserCreated, messaging.TenantIdentityUserDeleted, messaging.TopicRetrevialPublication} {
+		client, err := provider.New(config, provider.ConnectionTypeSub, subject)
+		if err != nil {
+			closeAll()
+			return nil, fmt.Errorf("subscribe %s: %w", subject, err)
+		}
+		clients = append(clients, client)
+	}
+	for i, subject := range []string{messaging.TenantIdentityUserCreated, messaging.TenantIdentityUserDeleted, messaging.TopicRetrevialPublication} {
+		client := clients[i]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := client.SubCtx(ctx, func(e event.Event) {
+				callCtx, done := context.WithTimeout(ctx, 10*time.Second)
+				defer done()
+				if err := Handle(callCtx, s, subject, e); err != nil {
+					log.Printf("event handling failed (%s): %v", subject, err)
+				}
+			})
+			if ctx.Err() == nil {
+				log.Fatalf("event receiver stopped (%s): %v", subject, err)
+			}
+		}()
+	}
+	return closeAll, nil
 }
