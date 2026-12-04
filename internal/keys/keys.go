@@ -21,6 +21,7 @@ type Manager struct {
 }
 
 func (m Manager) Ensure(ctx context.Context, tenant, account, purpose string, kind types.KeyType) error {
+	log.Printf("key ensure tenant=%q account=%q purpose=%q", tenant, account, purpose)
 	tx, err := m.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -45,6 +46,7 @@ func (m Manager) Ensure(ctx context.Context, tenant, account, purpose string, ki
 		return err
 	}
 	if err == nil && time.Since(created) < m.Interval {
+		log.Printf("key current tenant=%q account=%q purpose=%q generation=%d", tenant, account, purpose, generation)
 		return tx.Commit()
 	}
 	generation++
@@ -54,6 +56,7 @@ func (m Manager) Ensure(ctx context.Context, tenant, account, purpose string, ki
 	if err != nil {
 		return err
 	}
+	log.Printf("crypto context tenant=%q account=%q exists=%t", tenant, account, r.Value)
 	if !r.Value {
 		if _, err = m.Client.CreateCryptoContext(ctx, &pb.CreateContextRequest{Ctx: types.ToProtoContext(c)}); err != nil {
 			return err
@@ -64,6 +67,7 @@ func (m Manager) Ensure(ctx context.Context, tenant, account, purpose string, ki
 	if err != nil {
 		return err
 	}
+	log.Printf("crypto key tenant=%q account=%q key=%q exists=%t", tenant, account, name, k.Value)
 	if !k.Value {
 		if _, err = m.Client.GenerateKey(ctx, &pb.GenerateKeyRequest{Parameter: types.ToProtoKeyParam(types.CryptoKeyParameter{Identifier: id, KeyType: kind})}); err != nil {
 			return err
@@ -72,7 +76,11 @@ func (m Manager) Ensure(ctx context.Context, tenant, account, purpose string, ki
 	if _, err = tx.ExecContext(ctx, "INSERT INTO wallet_account.account_keys(account_id,purpose,generation,namespace,key_name,tenant_id) VALUES($1,$2,$3,$4,$5,$4)", account, purpose, generation, tenantID.String, name); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	log.Printf("key committed tenant=%q account=%q key=%q", tenant, account, name)
+	return nil
 }
 
 func (m Manager) Run(ctx context.Context) {
@@ -108,6 +116,7 @@ func (m Manager) scan(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	log.Printf("key scan accounts=%d", len(ids))
 	for _, id := range ids {
 		for _, p := range []struct {
 			name string
@@ -117,7 +126,7 @@ func (m Manager) scan(ctx context.Context) error {
 			err = m.Ensure(c, id[0], id[1], p.name, p.kind)
 			cancel()
 			if err != nil {
-				log.Printf("key provisioning %s: %v", p.name, err)
+				log.Printf("key provisioning tenant=%q account=%q purpose=%q error=%v", id[0], id[1], p.name, err)
 			}
 		}
 	}

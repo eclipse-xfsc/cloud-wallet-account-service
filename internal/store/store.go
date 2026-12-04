@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"log"
 )
 
 //go:embed migrations/001.up.sql
@@ -44,6 +45,7 @@ func (s Store) Migrate(ctx context.Context) error {
 	if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM public.xfsc_account_migrations WHERE version=1)").Scan(&exists); e != nil {
 		return e
 	}
+	log.Printf("migration version=1 already_applied=%t", exists)
 	if !exists {
 		if _, e = tx.ExecContext(ctx, migration); e != nil {
 			return e
@@ -76,8 +78,10 @@ func (s Store) Identity(ctx context.Context, eventID, id, tenantID string, first
 		return e
 	}
 	if n == 0 {
+		log.Printf("identity duplicate tenant=%q account=%q event=%q", tenantID, id, eventID)
 		return tx.Commit()
 	}
+	log.Printf("identity transaction tenant=%q account=%q deleted=%t", tenantID, id, deleted)
 	if deleted {
 		_, e = tx.ExecContext(ctx, "INSERT INTO wallet_account.deleted_accounts VALUES($1,$2) ON CONFLICT DO NOTHING", tenantID, id)
 		if e == nil {
@@ -92,11 +96,23 @@ func (s Store) Identity(ctx context.Context, eventID, id, tenantID string, first
 	if e != nil {
 		return fmt.Errorf("identity: %w", e)
 	}
-	return tx.Commit()
+	var present bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM wallet_account.accounts WHERE id=$1 AND tenant_id=$2)", id, tenantID).Scan(&present); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	log.Printf("identity committed tenant=%q account=%q present=%t", tenantID, id, present)
+	return nil
 }
 
 // RecordHistory projects a domain event only for an existing account in the same tenant.
 func (s Store) RecordHistory(ctx context.Context, source, eventID, tenantID, accountID, eventType, message string) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO wallet_account.history(id,account_id,event_type,message,tenant_id) SELECT $1,$2,$3,$4,$5 FROM wallet_account.accounts WHERE id=$2 AND tenant_id=$5 ON CONFLICT DO NOTHING`, fmt.Sprintf("%d:%s%s", len(source), source, eventID), accountID, eventType, message, tenantID)
+	result, err := s.DB.ExecContext(ctx, `INSERT INTO wallet_account.history(id,account_id,event_type,message,tenant_id) SELECT $1,$2,$3,$4,$5 FROM wallet_account.accounts WHERE id=$2 AND tenant_id=$5 ON CONFLICT DO NOTHING`, fmt.Sprintf("%d:%s%s", len(source), source, eventID), accountID, eventType, message, tenantID)
+	if err == nil {
+		n, e := result.RowsAffected()
+		log.Printf("history projection tenant=%q account=%q rows=%d rows_error=%v", tenantID, accountID, n, e)
+	}
 	return err
 }

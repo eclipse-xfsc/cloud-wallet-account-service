@@ -21,6 +21,7 @@ func optional(value string) *string {
 }
 
 func Handle(ctx context.Context, s store.Store, subject string, e event.Event) error {
+	log.Printf("event received topic=%q id=%q type=%q source=%q", subject, e.ID(), e.Type(), e.Source())
 	if err := e.Validate(); err != nil {
 		return err
 	}
@@ -47,9 +48,11 @@ func Handle(ctx context.Context, s store.Store, subject string, e event.Event) e
 		if e.Subject() != "" && e.Subject() != d.UserID {
 			return fmt.Errorf("subject does not match userId")
 		}
+		log.Printf("identity event tenant=%q account=%q deleted=%t", d.RealmID, d.UserID, deleted)
 		return s.Identity(ctx, e.ID(), d.UserID, d.RealmID, optional(d.FirstName), optional(d.LastName), optional(d.Email), deleted)
 	case messaging.TopicRetrevialPublication:
 		if e.Type() != messaging.EventTypeRetrievalReceivedNotification {
+			log.Printf("event ignored type=%q", e.Type())
 			return nil
 		}
 		var d messaging.RetrievalNotification
@@ -59,6 +62,7 @@ func Handle(ctx context.Context, s store.Store, subject string, e event.Event) e
 		if d.TenantId == "" || d.GroupId == "" || d.RequestId == "" {
 			return fmt.Errorf("invalid retrieval notification")
 		}
+		log.Printf("history event tenant=%q account=%q request=%q", d.TenantId, d.GroupId, d.RequestId)
 		return s.RecordHistory(ctx, e.Source(), e.ID(), d.TenantId, d.GroupId, e.Type(), "Credential offer received")
 
 	}
@@ -79,6 +83,7 @@ func Subscribe(ctx context.Context, config provider.Config, s store.Store) (func
 		}
 	}
 	for _, subject := range []string{messaging.TenantIdentityUserCreated, messaging.TenantIdentityUserDeleted, messaging.TopicRetrevialPublication} {
+		log.Printf("NATS initializing topic=%q", subject)
 		client, err := provider.New(config, provider.ConnectionTypeSub, subject)
 		if err != nil {
 			closeAll()
@@ -91,11 +96,14 @@ func Subscribe(ctx context.Context, config provider.Config, s store.Store) (func
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			log.Printf("NATS receiver starting topic=%q", subject)
 			err := client.SubCtx(ctx, func(e event.Event) {
 				callCtx, done := context.WithTimeout(ctx, 10*time.Second)
 				defer done()
 				if err := Handle(callCtx, s, subject, e); err != nil {
-					log.Printf("event handling failed (%s): %v", subject, err)
+					log.Printf("event handling failed topic=%q id=%q error=%v", subject, e.ID(), err)
+				} else {
+					log.Printf("event handled topic=%q id=%q", subject, e.ID())
 				}
 			})
 			if ctx.Err() == nil {

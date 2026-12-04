@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"time"
 
 	a "github.com/eclipse-xfsc/cloud-wallet-account-service/gen/accounts"
@@ -15,6 +16,7 @@ type service struct{ store.Store }
 var _ a.Service = service{}
 
 func failure(e error) error {
+	log.Printf("account API database operation failed: %v", e)
 	if errors.Is(e, sql.ErrNoRows) {
 		return a.MakeNotFound(errors.New("account not found"))
 	}
@@ -77,5 +79,6 @@ func (s service) HistoryEndpoint(ctx context.Context, p *a.HistoryEndpointPayloa
 	if e = rows.Err(); e != nil {
 		return nil, failure(e)
 	}
+	log.Printf("history read tenant=%q account=%q entries=%d", store.Tenant(ctx), p.AccountID, len(out))
 	return out, nil
 }
