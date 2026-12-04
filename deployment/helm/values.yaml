@@ -9,7 +9,6 @@ podAnnotations:
 
 config:
   crypto:
-    namespace: pcm-cloud
     engine: transit
     keyRotationInterval: 720h
   engine:

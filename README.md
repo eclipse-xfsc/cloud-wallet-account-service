@@ -54,7 +54,7 @@ With `podAnnotations.inject.xfsc.io/enabled` set to the string `"true"`, the cha
 
 ### Experimental account key generation
 
-Set `CRYPTO_GRPC_ADDR`, `CRYPTO_ENGINE`, and `KEY_ROTATION_INTERVAL` (default `720h`) using Helm `extraEnv`. The worker reconciles accounts every minute, including pre-existing accounts, and creates separate signing (P-256) and encryption (RSA-2048) generations. It retains old provider keys. PostgreSQL migration 1 stores successful generations; advisory locks serialize provisioning per account. Do not enable provider-internal automatic rotation for these keys. The provider connection currently uses plaintext gRPC and must be restricted to a trusted internal network. Credential binding resolution is not implemented; do not enable presentation routing on its basis. No build verification was possible with the installed Go 1.23 toolchain.
+Set `CRYPTO_GRPC_ADDR`, `CRYPTO_ENGINE`, and `KEY_ROTATION_INTERVAL` (default `720h`) using the Helm `config.crypto` and `config.engine` settings. The worker reconciles accounts every minute, including pre-existing accounts, and creates separate signing (P-256) and encryption (RSA-2048) generations. It retains old provider keys. PostgreSQL migration 1 stores successful generations; advisory locks serialize provisioning per account. Do not enable provider-internal automatic rotation for these keys. The provider connection currently uses plaintext gRPC and must be restricted to a trusted internal network. Credential binding resolution is not implemented; do not enable presentation routing on its basis. No build verification was possible with the installed Go 1.23 toolchain.
 
 ### Tenant-derived crypto namespace
 
@@ -73,15 +73,17 @@ The account service subscribes through CloudEventProvider.SubCtx to identity eve
 
 The Helm deployment uses the storage-service crypto sidecar image and the local
 `openbao-connection` Secret. Remove duplicate CRYPTO_* / KEY_ROTATION_INTERVAL
-entries from extraEnv. The business tenant ID remains unchanged. Crypto namespace
-is pcm-cloud by default; group is tenant/account. Existing keys are retained;
-a namespace change triggers a new generation. The provider must support slash
-in group names. OpenBao must permit nested transit paths (see below).
+entries from extraEnv. The crypto namespace is the trusted tenant ID and the
+crypto group is the account ID, producing a Transit mount such as
+`demo-tenant/<account-id>` with keys `holder-signing-1` and
+`holder-encryption-1`. Existing keys are retained; a namespace change triggers
+a new generation. External authorization selects only signing keys in the
+current tenant namespace, and returns the account ID as the holder group.
 
-For the resource-provisioner policy, add nested transit paths such as
-`pcm-cloud/+/+/keys/*`, `pcm-cloud/+/+/keys`, `pcm-cloud/+/+/sign/*`,
-`pcm-cloud/+/+/verify/*`, `pcm-cloud/+/+/encrypt/*`, `pcm-cloud/+/+/decrypt/*`
-with the same capabilities as the existing single-level equivalents. Existing
-`sys/mounts/pcm-cloud/*` covers nested mount creation. The app-management chart
-is not modified by this archive. Restrict pod network access to port 50051;
-the sidecar binds to all pod interfaces for its TCP readiness probe.
+The OpenBao service token must permit `sys/mounts/<tenant>/*` (including sudo
+for mount creation), mount discovery, and the required Transit operations under
+`<tenant>/+/keys`, `<tenant>/+/keys/*`, `<tenant>/+/sign/*`,
+`<tenant>/+/verify/*`, `<tenant>/+/encrypt/*`, and `<tenant>/+/decrypt/*`.
+The app-management policy is not modified by this archive. Restrict pod network
+access to port 50051; the sidecar binds to all pod interfaces for its TCP
+readiness probe.

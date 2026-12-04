@@ -58,8 +58,6 @@ spec:
               value: {{ .Values.config.engine.clusterAddress | quote }}
             - name: CRYPTO_ENGINE
               value: {{ .Values.config.crypto.engine | quote }}
-            - name: CRYPTO_NAMESPACE
-              value: {{ .Values.config.crypto.namespace | quote }}
             - name: KEY_ROTATION_INTERVAL
               value: {{ .Values.config.crypto.keyRotationInterval | quote }}
             - name: POSTGRES_DATABASE

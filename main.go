@@ -73,7 +73,7 @@ func main() {
 			log.Fatal(err)
 		}
 		defer conn.Close()
-		manager := keys.Manager{DB: db, Client: pb.NewCryptoProviderServiceClient(conn), Engine: required("CRYPTO_ENGINE"), Namespace: required("CRYPTO_NAMESPACE"), Interval: interval}
+		manager := keys.Manager{DB: db, Client: pb.NewCryptoProviderServiceClient(conn), Engine: required("CRYPTO_ENGINE"), Interval: interval}
 		log.Printf("key manager starting address=%q engine=%q rotation=%s", addr, manager.Engine, interval)
 		go manager.Run(ctx)
 	} else {
