@@ -50,15 +50,20 @@ func (s *Server) Check(ctx context.Context, req *auth.CheckRequest) (response *a
 	// Only issuance needs the current key. Presentation must resolve its original binding separately.
 	log.Printf("extauth account found tenant=%q account=%q", tenant, account)
 	if h.GetMethod() == "DELETE" && strings.HasPrefix(path, "/api/offers/accept/") {
-		var key string
-		err := s.DB.QueryRowContext(ctx, `SELECT k.key_name FROM wallet_account.account_keys k JOIN wallet_account.accounts a ON a.id=k.account_id AND a.tenant_id=k.tenant_id WHERE a.id=$1 AND a.tenant_id=$2 AND k.namespace=$2 AND k.purpose='holder-signing' ORDER BY k.generation DESC LIMIT 1`, account, tenant).Scan(&key)
+		var key, namespace string
+		err := s.DB.QueryRowContext(ctx, `SELECT k.key_name,k.namespace FROM wallet_account.account_keys k JOIN wallet_account.accounts a ON a.id=k.account_id AND a.tenant_id=k.tenant_id WHERE a.id=$1 AND a.tenant_id=$2 AND k.purpose='holder-signing' ORDER BY k.generation DESC LIMIT 1`, account, tenant).Scan(&key, &namespace)
 		if errors.Is(err, sql.ErrNoRows) || err != nil || key == "" {
 			log.Printf("extauth denied: signing key unavailable tenant=%q account=%q error=%v", tenant, account, err)
 			return deny(codes.Unavailable, typ.StatusCode_ServiceUnavailable), nil
 		}
 		log.Printf("extauth signing key resolved tenant=%q account=%q key=%q", tenant, account, key)
+		group := tenant + "/" + account
+		// Preserve legacy key references until a new generation is provisioned.
+		if namespace == tenant {
+			group = account
+		}
 		ok.HeadersToRemove = []string{"x-sign-key", "x-sign-namespace", "x-sign-group"}
-		for _, v := range [][2]string{{"x-holder-key", key}, {"x-holder-namespace", tenant}, {"x-holder-group", account}} {
+		for _, v := range [][2]string{{"x-holder-key", key}, {"x-holder-namespace", namespace}, {"x-holder-group", group}} {
 			ok.Headers = append(ok.Headers, &core.HeaderValueOption{Header: &core.HeaderValue{Key: v[0], Value: v[1]}, AppendAction: core.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD})
 		}
 	}

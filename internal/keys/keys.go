@@ -14,10 +14,11 @@ import (
 )
 
 type Manager struct {
-	DB       *sql.DB
-	Client   pb.CryptoProviderServiceClient
-	Engine   string
-	Interval time.Duration
+	DB        *sql.DB
+	Client    pb.CryptoProviderServiceClient
+	Engine    string
+	Namespace string
+	Interval  time.Duration
 }
 
 func (m Manager) Ensure(ctx context.Context, tenant, account, purpose string, kind types.KeyType) error {
@@ -41,17 +42,23 @@ func (m Manager) Ensure(ctx context.Context, tenant, account, purpose string, ki
 	}
 	var generation int
 	var created time.Time
-	err = tx.QueryRowContext(ctx, "SELECT generation,created_at FROM wallet_account.account_keys WHERE account_id=$1 AND purpose=$2 AND tenant_id=$3 ORDER BY generation DESC LIMIT 1", account, purpose, tenant).Scan(&generation, &created)
+	var previousNamespace string
+	namespace := m.Namespace
+	if namespace == "" {
+		namespace = "pcm-cloud"
+	}
+	group := tenantID.String + "/" + account
+	err = tx.QueryRowContext(ctx, "SELECT generation,created_at,namespace FROM wallet_account.account_keys WHERE account_id=$1 AND purpose=$2 AND tenant_id=$3 ORDER BY generation DESC LIMIT 1", account, purpose, tenant).Scan(&generation, &created, &previousNamespace)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if err == nil && time.Since(created) < m.Interval {
+	if err == nil && previousNamespace == namespace && time.Since(created) < m.Interval {
 		log.Printf("key current tenant=%q account=%q purpose=%q generation=%d", tenant, account, purpose, generation)
 		return tx.Commit()
 	}
 	generation++
 	name := fmt.Sprintf("%s-%d", purpose, generation)
-	c := types.CryptoContext{Namespace: tenantID.String, Group: account, Engine: m.Engine, Context: ctx}
+	c := types.CryptoContext{Namespace: namespace, Group: group, Engine: m.Engine, Context: ctx}
 	r, err := m.Client.IsCryptoContextExisting(ctx, &pb.IsContextExistingRequest{Ctx: types.ToProtoContext(c)})
 	if err != nil {
 		return err
@@ -73,7 +80,7 @@ func (m Manager) Ensure(ctx context.Context, tenant, account, purpose string, ki
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO wallet_account.account_keys(account_id,purpose,generation,namespace,key_name,tenant_id) VALUES($1,$2,$3,$4,$5,$4)", account, purpose, generation, tenantID.String, name); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO wallet_account.account_keys(account_id,purpose,generation,namespace,key_name,tenant_id) VALUES($1,$2,$3,$4,$5,$6)", account, purpose, generation, namespace, name, tenantID.String); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

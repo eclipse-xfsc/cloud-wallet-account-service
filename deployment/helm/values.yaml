@@ -8,14 +8,27 @@ podAnnotations:
   inject.xfsc.io/needs: "nats,postgres"
 
 config:
+  crypto:
+    namespace: pcm-cloud
+    engine: transit
+    keyRotationInterval: 720h
+  engine:
+    clusterAddress: 127.0.0.1:50051
+    address: 0.0.0.0:50051
+    image: node-654e3bca7fbeeed18f81d7c7.ps-xaas.io/tsa/crypto-provider-hashicorp-vault-plugin:2.0.6
+    pullPolicy: Always
+    env: {}
+    secretEnv:
+      VAULT_TOKEN:
+        name: openbao-connection
+        key: VAULT_TOKEN
+      VAULT_ADRESS:
+        name: openbao-connection
+        key: VAULT_ADDR
   messaging:
     url: nats://nats:4222
     queueGroup: wallet-account
     requestTimeout: 10s
-  crypto:
-    grpcAddr: "signer.ocm-wstack.svc.cluster.local:50051"
-    engine: "transit"
-    keyRotationInterval: "720h"
 # Additional env entries for standalone deployments; do not duplicate injected names.
 extraEnv: []
 

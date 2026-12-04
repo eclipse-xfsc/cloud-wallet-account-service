@@ -68,3 +68,20 @@ External authorization: tenant_id must be provided in trusted Envoy contextExten
 ## CloudEvent Provider messaging
 
 The account service subscribes through CloudEventProvider.SubCtx to identity events and `retrieval.offering.publication`. The latter projects `retrieval.offering.received` (offer stored, not credential issued) using RetrievalNotification.TenantId and GroupId. Storage commands are not completion events; verifier status lacks account identity and is not projected. No accounts.record subscription. Core NATS is non-durable. NATS_QUEUEGROUP defaults to wallet-account; NATS_REQUEST_TIMEOUT defaults to 10s.
+
+### PCM crypto sidecar
+
+The Helm deployment uses the storage-service crypto sidecar image and the local
+`openbao-connection` Secret. Remove duplicate CRYPTO_* / KEY_ROTATION_INTERVAL
+entries from extraEnv. The business tenant ID remains unchanged. Crypto namespace
+is pcm-cloud by default; group is tenant/account. Existing keys are retained;
+a namespace change triggers a new generation. The provider must support slash
+in group names. OpenBao must permit nested transit paths (see below).
+
+For the resource-provisioner policy, add nested transit paths such as
+`pcm-cloud/+/+/keys/*`, `pcm-cloud/+/+/keys`, `pcm-cloud/+/+/sign/*`,
+`pcm-cloud/+/+/verify/*`, `pcm-cloud/+/+/encrypt/*`, `pcm-cloud/+/+/decrypt/*`
+with the same capabilities as the existing single-level equivalents. Existing
+`sys/mounts/pcm-cloud/*` covers nested mount creation. The app-management chart
+is not modified by this archive. Restrict pod network access to port 50051;
+the sidecar binds to all pod interfaces for its TCP readiness probe.

@@ -30,14 +30,7 @@ spec:
           env:
             {{- $podAnnotations := default dict .Values.podAnnotations }}
             {{- $injectionEnabled := eq (default "false" (index $podAnnotations "inject.xfsc.io/enabled")) "true" }}
-            - name: CRYPTO_GRPC_ADDR
-              value: {{ required "config.crypto.grpcAddr is required" .Values.config.crypto.grpcAddr | quote }}
 
-            - name: CRYPTO_ENGINE
-              value: {{ required "config.crypto.engine is required" .Values.config.crypto.engine | quote }}
-
-            - name: KEY_ROTATION_INTERVAL
-              value: {{ .Values.config.crypto.keyRotationInterval | default "720h" | quote }}
             {{- if not $injectionEnabled }}
             - name: NATS_URL
               value: {{ required "config.messaging.url is required without injection" .Values.config.messaging.url | quote }}
@@ -61,6 +54,14 @@ spec:
             - name: EXT_AUTH_ADDR
               value: {{ printf ":%v" .Values.extAuth.port | quote }}
             {{- end }}
+            - name: CRYPTO_GRPC_ADDR
+              value: {{ .Values.config.engine.clusterAddress | quote }}
+            - name: CRYPTO_ENGINE
+              value: {{ .Values.config.crypto.engine | quote }}
+            - name: CRYPTO_NAMESPACE
+              value: {{ .Values.config.crypto.namespace | quote }}
+            - name: KEY_ROTATION_INTERVAL
+              value: {{ .Values.config.crypto.keyRotationInterval | quote }}
             - name: POSTGRES_DATABASE
               value: {{ .Release.Name | replace "-" "_" | quote }}
             {{- with .Values.extraEnv }}
@@ -89,3 +90,54 @@ spec:
             tcpSocket:
               port: http
             periodSeconds: 5
+
+        #
+        # Crypto Provider gRPC sidecar
+        #
+        - name: crypto-provider
+          image: {{ .Values.config.engine.image | quote }}
+          imagePullPolicy: {{ .Values.config.engine.pullPolicy | default "IfNotPresent" | quote }}
+
+          {{- $grpcAddressParts := splitList ":" .Values.config.engine.address }}
+          {{- $grpcPort := last $grpcAddressParts }}
+
+          ports:
+            - name: crypto-grpc
+              containerPort: {{ $grpcPort }}
+              protocol: TCP
+
+          readinessProbe:
+            tcpSocket:
+              port: crypto-grpc
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 6
+            successThreshold: 1
+
+          env:
+            - name: CRYPTO_GRPC_ADDR
+              value: {{ .Values.config.engine.address | quote }}
+
+            {{- range $name, $value := .Values.config.engine.env }}
+            - name: {{ $name | quote }}
+              value: {{ $value | quote }}
+            {{- end }}
+
+            {{- range $name, $secret := .Values.config.engine.secretEnv }}
+            - name: {{ $name | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret.name }}
+                  key: {{ $secret.key }}
+            {{- end }}
+
+          {{- with .Values.config.engine.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
