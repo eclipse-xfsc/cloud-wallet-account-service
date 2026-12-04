@@ -30,7 +30,14 @@ spec:
           env:
             {{- $podAnnotations := default dict .Values.podAnnotations }}
             {{- $injectionEnabled := eq (default "false" (index $podAnnotations "inject.xfsc.io/enabled")) "true" }}
+            - name: CRYPTO_GRPC_ADDR
+              value: {{ required "config.crypto.grpcAddr is required" .Values.config.crypto.grpcAddr | quote }}
 
+            - name: CRYPTO_ENGINE
+              value: {{ required "config.crypto.engine is required" .Values.config.crypto.engine | quote }}
+
+            - name: KEY_ROTATION_INTERVAL
+              value: {{ .Values.config.crypto.keyRotationInterval | default "720h" | quote }}
             {{- if not $injectionEnabled }}
             - name: NATS_URL
               value: {{ required "config.messaging.url is required without injection" .Values.config.messaging.url | quote }}

@@ -12,6 +12,10 @@ config:
     url: nats://nats:4222
     queueGroup: wallet-account
     requestTimeout: 10s
+  crypto:
+    grpcAddr: "signer.ocm-wstack.svc.cluster.local:50051"
+    engine: "transit"
+    keyRotationInterval: "720h"
 # Additional env entries for standalone deployments; do not duplicate injected names.
 extraEnv: []
 
