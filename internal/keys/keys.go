@@ -132,6 +132,13 @@ func (m Manager) scan(ctx context.Context) error {
 				log.Printf("key provisioning tenant=%q account=%q purpose=%q error=%v", id[0], id[1], p.name, err)
 			}
 		}
+		c, cancel := context.WithTimeout(ctx, 25*time.Second)
+		err = m.EnsureHumanProfile(c, id[0], id[1])
+		cancel()
+		if err != nil {
+			log.Printf("holder profile tenant=%q account=%q error=%v", id[0], id[1], err)
+		}
+
 	}
 	return nil
 }

@@ -11,6 +11,8 @@ import (
 	status "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
 	"log"
+	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -46,21 +48,34 @@ func (s *Server) Check(ctx context.Context, req *auth.CheckRequest) (response *a
 		log.Printf("extauth denied: account not found tenant=%q account=%q", tenant, account)
 		return deny(codes.PermissionDenied, typ.StatusCode_Forbidden), nil
 	}
-	ok := &auth.OkHttpResponse{HeadersToRemove: []string{"x-holder-key", "x-holder-namespace", "x-holder-group", "x-sign-key", "x-sign-namespace", "x-sign-group"}}
-	// Only issuance needs the current key. Presentation must resolve its original binding separately.
+	ok := &auth.OkHttpResponse{HeadersToRemove: []string{"x-holder-did", "x-holder-key", "x-holder-namespace", "x-holder-group", "x-sign-key", "x-sign-namespace", "x-sign-group"}}
+	// Issuance uses the current key; approval uses the stable profile key.
 	log.Printf("extauth account found tenant=%q account=%q", tenant, account)
-	if h.GetMethod() == "DELETE" && strings.HasPrefix(path, "/api/offers/accept/") {
+	approval := h.GetMethod() == "POST" && strings.HasPrefix(path, "/api/presentations/") && strings.HasSuffix(path, "/approve")
+	if approval || (h.GetMethod() == "DELETE" && strings.HasPrefix(path, "/api/offers/accept/")) {
 		var key, namespace string
-		err := s.DB.QueryRowContext(ctx, `SELECT k.key_name,k.namespace FROM wallet_account.account_keys k JOIN wallet_account.accounts a ON a.id=k.account_id AND a.tenant_id=k.tenant_id WHERE a.id=$1 AND a.tenant_id=$2 AND k.purpose='holder-signing' AND k.namespace=a.tenant_id ORDER BY k.generation DESC LIMIT 1`, account, tenant).Scan(&key, &namespace)
+		order := "DESC"
+		if approval {
+			order = "ASC"
+		}
+		err := s.DB.QueryRowContext(ctx, `SELECT k.key_name,k.namespace FROM wallet_account.account_keys k JOIN wallet_account.accounts a ON a.id=k.account_id AND a.tenant_id=k.tenant_id WHERE a.id=$1 AND a.tenant_id=$2 AND k.purpose='holder-signing' AND k.namespace=a.tenant_id ORDER BY k.generation `+order+` LIMIT 1`, account, tenant).Scan(&key, &namespace)
 		if errors.Is(err, sql.ErrNoRows) || err != nil || key == "" {
 			log.Printf("extauth denied: signing key unavailable tenant=%q account=%q error=%v", tenant, account, err)
 			return deny(codes.Unavailable, typ.StatusCode_ServiceUnavailable), nil
 		}
 		log.Printf("extauth signing key resolved tenant=%q account=%q key=%q", tenant, account, key)
 		group := account
-		ok.HeadersToRemove = []string{"x-sign-key", "x-sign-namespace", "x-sign-group"}
+		ok.HeadersToRemove = []string{"x-holder-did", "x-sign-key", "x-sign-namespace", "x-sign-group"}
 		for _, v := range [][2]string{{"x-holder-key", key}, {"x-holder-namespace", namespace}, {"x-holder-group", group}} {
 			ok.Headers = append(ok.Headers, &core.HeaderValueOption{Header: &core.HeaderValue{Key: v[0], Value: v[1]}, AppendAction: core.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD})
+		}
+		if approval {
+			did := strings.NewReplacer("{tenant}", tenant, "{account}", account).Replace(os.Getenv("HOLDER_PROFILE_DID_TEMPLATE"))
+			if !regexp.MustCompile(`^did:[A-Za-z0-9:._%~-]+$`).MatchString(did) || !regexp.MustCompile(`^[A-Za-z0-9_-]+$`).MatchString(key) {
+				return deny(codes.Unavailable, typ.StatusCode_ServiceUnavailable), nil
+			}
+			ok.HeadersToRemove = []string{"x-sign-key", "x-sign-namespace", "x-sign-group"}
+			ok.Headers = append(ok.Headers, &core.HeaderValueOption{Header: &core.HeaderValue{Key: "x-holder-did", Value: did}, AppendAction: core.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD})
 		}
 	}
 	return &auth.CheckResponse{Status: &status.Status{Code: int32(codes.OK)}, HttpResponse: &auth.CheckResponse_OkResponse{OkResponse: ok}}, nil

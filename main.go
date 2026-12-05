@@ -61,7 +61,7 @@ func main() {
 	defer closeEvents()
 	log.Print("NATS subscription clients initialized")
 	if addr := os.Getenv("CRYPTO_GRPC_ADDR"); addr != "" {
-		interval := 720 * time.Hour
+		interval := 1440 * time.Hour
 		if raw := os.Getenv("KEY_ROTATION_INTERVAL"); raw != "" {
 			interval, e = time.ParseDuration(raw)
 			if e != nil || interval <= 0 {

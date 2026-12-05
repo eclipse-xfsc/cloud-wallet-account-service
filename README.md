@@ -54,7 +54,7 @@ With `podAnnotations.inject.xfsc.io/enabled` set to the string `"true"`, the cha
 
 ### Experimental account key generation
 
-Set `CRYPTO_GRPC_ADDR`, `CRYPTO_ENGINE`, and `KEY_ROTATION_INTERVAL` (default `720h`) using the Helm `config.crypto` and `config.engine` settings. The worker reconciles accounts every minute, including pre-existing accounts, and creates separate signing (P-256) and encryption (RSA-2048) generations. It retains old provider keys. PostgreSQL migration 1 stores successful generations; advisory locks serialize provisioning per account. Do not enable provider-internal automatic rotation for these keys. The provider connection currently uses plaintext gRPC and must be restricted to a trusted internal network. Credential binding resolution is not implemented; do not enable presentation routing on its basis. No build verification was possible with the installed Go 1.23 toolchain.
+Set `CRYPTO_GRPC_ADDR`, `CRYPTO_ENGINE`, and `KEY_ROTATION_INTERVAL` (default `1440h` (60 days)) using the Helm `config.crypto` and `config.engine` settings. The worker reconciles accounts every minute, including pre-existing accounts, and creates separate signing (P-256) and encryption (RSA-2048) generations. It retains old provider keys. PostgreSQL migration 1 stores successful generations; advisory locks serialize provisioning per account. Do not enable provider-internal automatic rotation for these keys. The provider connection currently uses plaintext gRPC and must be restricted to a trusted internal network. Credential binding resolution is not implemented; do not enable presentation routing on its basis. No build verification was possible with the installed Go 1.23 toolchain.
 
 ### Tenant-derived crypto namespace
 
@@ -87,3 +87,5 @@ for mount creation), mount discovery, and the required Transit operations under
 The app-management policy is not modified by this archive. Restrict pod network
 access to port 50051; the sidecar binds to all pod interfaces for its TCP
 readiness probe.
+
+Key rotation creates a new named generation, never rotates or overwrites an existing provider key. Historical keys must remain available for credentials bound to them. Retaining keys alone does not resolve credential-specific signing key selection during presentation approval.
