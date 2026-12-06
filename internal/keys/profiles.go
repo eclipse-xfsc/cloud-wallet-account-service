@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/profile"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -13,20 +15,22 @@ import (
 )
 
 // EnsureHumanProfile provisions a stable holder profile after the first signing key exists.
-// The DID template must refer to an actually provisioned DID, not a synthetic identifier.
+// The generated DID must refer to an actually provisioned DID, not a synthetic identifier.
 func (m Manager) EnsureHumanProfile(ctx context.Context, tenant, account string) error {
-	base := strings.TrimRight(os.Getenv("HOLDER_PROFILE_API_URL"), "/")
-	if base == "" {
-		return nil
+	cfg, err := profile.Load()
+	if err != nil {
+		return err
 	}
-	expand := func(s string) string { return strings.NewReplacer("{tenant}", tenant, "{account}", account).Replace(s) }
-	did := expand(os.Getenv("HOLDER_PROFILE_DID_TEMPLATE"))
-	origin := expand(os.Getenv("HOLDER_PROFILE_ORIGIN_TEMPLATE"))
-	if !strings.HasPrefix(did, "did:") || !strings.HasPrefix(origin, "https://") {
-		return fmt.Errorf("holder DID and HTTPS origin templates required")
+	if tenant != cfg.TenantID {
+		return fmt.Errorf("holder profile tenant mismatch")
 	}
+	base := strings.TrimRight(cfg.ServiceURL, "/")
 	var key string
 	if err := m.DB.QueryRowContext(ctx, `SELECT key_name FROM wallet_account.account_keys WHERE tenant_id=$1 AND account_id=$2 AND namespace=$1 AND purpose='holder-signing' ORDER BY generation ASC LIMIT 1`, tenant, account).Scan(&key); err != nil {
+		return err
+	}
+	desired, err := cfg.Resolve(tenant, account, key)
+	if err != nil {
 		return err
 	}
 	endpoint := base + "/v1/tenants/" + url.PathEscape(tenant) + "/internal/presentation-profiles/holder/human"
@@ -39,20 +43,31 @@ func (m Manager) EnsureHumanProfile(ctx context.Context, tenant, account string)
 		req.Header.Set("X-GroupId", account)
 		req.Header.Set("X-TenantId", tenant)
 		req.Header.Set("Content-Type", "application/json")
+		if token := os.Getenv("HOLDER_PROFILE_ADMIN_TOKEN"); token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
 		return client.Do(req)
 	}
 	res, err := call(http.MethodGet, nil)
 	if err != nil {
 		return err
 	}
+	status := res.StatusCode
+	var current profile.Payload
+	if status == 200 {
+		err = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&current)
+	}
 	res.Body.Close()
-	if res.StatusCode == 200 {
+	if err != nil {
+		return err
+	}
+	if status == 200 && current == desired {
 		return nil
 	}
-	if res.StatusCode != 404 {
-		return fmt.Errorf("holder profile lookup: HTTP %d", res.StatusCode)
+	if status != 200 && status != 404 {
+		return fmt.Errorf("holder profile lookup: HTTP %d", status)
 	}
-	body, err := json.Marshal(map[string]interface{}{"enabled": true, "did": did, "origin": origin, "keyNamespace": tenant, "keyGroup": account, "keyId": key, "signingAlgorithm": "ES256"})
+	body, err := json.Marshal(desired)
 	if err != nil {
 		return err
 	}
@@ -61,7 +76,7 @@ func (m Manager) EnsureHumanProfile(ctx context.Context, tenant, account string)
 		return err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 {
+	if res.StatusCode != 200 && res.StatusCode != 201 {
 		return fmt.Errorf("holder profile provisioning: HTTP %d", res.StatusCode)
 	}
 	return nil

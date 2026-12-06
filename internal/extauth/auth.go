@@ -5,13 +5,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/eclipse-xfsc/cloud-wallet-account-service/internal/profile"
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	auth "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	typ "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	status "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
 	"log"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -70,7 +70,15 @@ func (s *Server) Check(ctx context.Context, req *auth.CheckRequest) (response *a
 			ok.Headers = append(ok.Headers, &core.HeaderValueOption{Header: &core.HeaderValue{Key: v[0], Value: v[1]}, AppendAction: core.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD})
 		}
 		if approval {
-			did := strings.NewReplacer("{tenant}", tenant, "{account}", account).Replace(os.Getenv("HOLDER_PROFILE_DID_TEMPLATE"))
+			cfg, err := profile.Load()
+			if err != nil {
+				return deny(codes.Unavailable, typ.StatusCode_ServiceUnavailable), nil
+			}
+			resolved, err := cfg.Resolve(tenant, account, key)
+			if err != nil || resolved.KeyNamespace != namespace || resolved.KeyGroup != group || resolved.KeyID != key {
+				return deny(codes.Unavailable, typ.StatusCode_ServiceUnavailable), nil
+			}
+			did := resolved.DID
 			if !regexp.MustCompile(`^did:[A-Za-z0-9:._%~-]+$`).MatchString(did) || !regexp.MustCompile(`^[A-Za-z0-9_-]+$`).MatchString(key) {
 				return deny(codes.Unavailable, typ.StatusCode_ServiceUnavailable), nil
 			}

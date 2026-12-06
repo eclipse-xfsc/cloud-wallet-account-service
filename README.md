@@ -89,3 +89,7 @@ access to port 50051; the sidecar binds to all pod interfaces for its TCP
 readiness probe.
 
 Key rotation creates a new named generation, never rotates or overwrites an existing provider key. Historical keys must remain available for credentials bound to them. Retaining keys alone does not resolve credential-specific signing key selection during presentation approval.
+
+### Human holder profiles
+
+Set `global.domain` and `global.tenantid` and configure `config.holderProfile.serviceUrl`, `requestObjectPolicyUrl` and `credentialSelectionPolicyUrl`. Helm passes these as HOLDER_PROFILE_CONFIG JSON (required also for standalone provisioning). Profiles are always enabled; DID and origin are generated from tenant and domain, namespace is tenant, group is account ID, algorithm is ES256. Tenant must match the account tenant. The oldest existing signing generation is used for the stable profile; issuance continues to use the newest generation. Credential-specific key selection is not implemented. The existing minute scan reconciles new and existing accounts. The generated DID must already be resolvable. If profile admin JWT is enabled, supply HOLDER_PROFILE_ADMIN_TOKEN via extraEnv secretKeyRef; it must match the tenant/group claims and scope. Use trusted internal network mode only with appropriate isolation. Legacy profile environment variables and configurable templates are no longer supported.
