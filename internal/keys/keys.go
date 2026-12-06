@@ -124,7 +124,7 @@ func (m Manager) scan(ctx context.Context) error {
 		for _, p := range []struct {
 			name string
 			kind types.KeyType
-		}{{"holder-signing", types.Ecdsap256}, {"holder-encryption", types.Rsa2048}} {
+		}{{"holder-signing", types.Ecdsap256}, {"holder-presentation", types.Ecdsap256}, {"holder-encryption", types.Rsa2048}} {
 			c, cancel := context.WithTimeout(ctx, 30*time.Second)
 			err = m.Ensure(c, id[0], id[1], p.name, p.kind)
 			cancel()

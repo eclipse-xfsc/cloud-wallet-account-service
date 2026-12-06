@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// EnsureHumanProfile provisions a stable holder profile after the first signing key exists.
+// EnsureHumanProfile provisions a stable holder profile after the first presentation key exists.
 // The generated DID must refer to an actually provisioned DID, not a synthetic identifier.
 func (m Manager) EnsureHumanProfile(ctx context.Context, tenant, account string) error {
 	cfg, err := profile.Load()
@@ -26,7 +26,7 @@ func (m Manager) EnsureHumanProfile(ctx context.Context, tenant, account string)
 	}
 	base := strings.TrimRight(cfg.ServiceURL, "/")
 	var key string
-	if err := m.DB.QueryRowContext(ctx, `SELECT key_name FROM wallet_account.account_keys WHERE tenant_id=$1 AND account_id=$2 AND namespace=$1 AND purpose='holder-signing' ORDER BY generation ASC LIMIT 1`, tenant, account).Scan(&key); err != nil {
+	if err := m.DB.QueryRowContext(ctx, `SELECT key_name FROM wallet_account.account_keys WHERE tenant_id=$1 AND account_id=$2 AND namespace=$1 AND purpose='holder-presentation' ORDER BY generation ASC LIMIT 1`, tenant, account).Scan(&key); err != nil {
 		return err
 	}
 	desired, err := cfg.Resolve(tenant, account, key)
