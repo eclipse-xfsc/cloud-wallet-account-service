@@ -1,6 +1,6 @@
 global:
   domain: ""
-  tenantid: ""
+  tenantId: ""
 
 replicaCount: 1
 image:

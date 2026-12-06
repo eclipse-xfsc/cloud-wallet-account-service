@@ -37,7 +37,7 @@ func Load() (Config, error) {
 		return c, fmt.Errorf("invalid holder profile serviceUrl")
 	}
 	if !validDNS(c.Domain) || !validDNS(c.TenantID) || strings.Contains(c.TenantID, ".") {
-		return c, fmt.Errorf("invalid global domain or tenantid")
+		return c, fmt.Errorf("invalid global.domain or global.tenantId")
 	}
 	return c, nil
 }

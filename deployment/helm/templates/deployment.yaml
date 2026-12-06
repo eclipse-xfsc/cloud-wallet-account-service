@@ -55,7 +55,7 @@ spec:
               value: {{ printf ":%v" .Values.extAuth.port | quote }}
             {{- end }}
             - name: HOLDER_PROFILE_CONFIG
-              value: {{ dict "serviceUrl" (required "config.holderProfile.serviceUrl is required" .Values.config.holderProfile.serviceUrl) "domain" (required "global.domain is required" .Values.global.domain) "tenantId" (required "global.tenantid is required" .Values.global.tenantid) "requestObjectPolicyUrl" .Values.config.holderProfile.requestObjectPolicyUrl "credentialSelectionPolicyUrl" .Values.config.holderProfile.credentialSelectionPolicyUrl | toJson | quote }}
+              value: {{ dict "serviceUrl" (required "config.holderProfile.serviceUrl is required" .Values.config.holderProfile.serviceUrl) "domain" (required "global.domain is required" .Values.global.domain) "tenantId" (required "global.tenantId is required" .Values.global.tenantId) "requestObjectPolicyUrl" .Values.config.holderProfile.requestObjectPolicyUrl "credentialSelectionPolicyUrl" .Values.config.holderProfile.credentialSelectionPolicyUrl | toJson | quote }}
             - name: CRYPTO_GRPC_ADDR
               value: {{ .Values.config.engine.clusterAddress | quote }}
             - name: CRYPTO_ENGINE
